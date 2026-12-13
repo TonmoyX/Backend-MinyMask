@@ -19,7 +19,7 @@ export const aiRoutes = Router();
 const cfg = () => getSettings().ai;
 const unavailable = () => new AppError(503, 'AI_UNAVAILABLE', 'The AI assistant is not available right now');
 // Provider limit reached or provider down → a calm, professional notice instead of an error
-const MAINTENANCE_TEXT = 'DualSphere AI is under maintenance right now. Please check back in a little while.';
+const MAINTENANCE_TEXT = 'MinyMask AI is under maintenance right now. Please check back in a little while.';
 const maintenance = () => new AppError(503, AI_MAINTENANCE, MAINTENANCE_TEXT);
 /** The model this tool runs on — when it's resting, the tool shows as under maintenance. */
 const modelOf = (tool?: 'images' | 'voice' | 'anonCheck') => (tool === 'voice' ? env.AI_TRANSCRIBE_MODEL : cfg().chatModel);

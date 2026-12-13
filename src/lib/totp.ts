@@ -59,6 +59,6 @@ export function verifyTotp(secretB32: string, token: string): boolean {
   return false;
 }
 
-export function otpauthUrl(secretB32: string, account: string, issuer = 'DualSphere'): string {
+export function otpauthUrl(secretB32: string, account: string, issuer = 'MinyMask'): string {
   return `otpauth://totp/${encodeURIComponent(issuer)}:${encodeURIComponent(account)}?secret=${secretB32}&issuer=${encodeURIComponent(issuer)}&algorithm=SHA1&digits=6&period=30`;
 }

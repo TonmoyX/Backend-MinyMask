@@ -248,7 +248,7 @@ adminRoutes.post('/abuse-flags/posts/:id/reopen', requirePermission('posts.moder
   res.json({ ok: true });
 });
 
-// ── Ads (DualSphere Next · Phase 3) ──
+// ── Ads (MinyMask Next · Phase 3) ──
 adminRoutes.get('/ads/review', requirePermission('ads.review'), validate({ query: z.object({ status: z.enum(['live', 'pending_review', 'approved', 'rejected', 'all']).default('live') }) }), async (req, res) => {
   res.json(await adsService.reviewQueue(req.validated!.query.status));
 });
@@ -358,7 +358,7 @@ adminRoutes.get('/revenue', requirePermission('finance.view'), async (_req, res)
   res.json(await adminFinanceService.revenue());
 });
 
-// ── Communities (DualSphere Next) ──
+// ── Communities (MinyMask Next) ──
 adminRoutes.get('/communities', requirePermission('communities.view'), validate({ query: v.adminListQuery }), async (req, res) => {
   const { q, status, page, limit } = req.validated!.query;
   res.json(await adminCommunityService.list({ q, status, page, limit }));

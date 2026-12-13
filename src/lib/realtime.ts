@@ -348,7 +348,7 @@ function registerCallHandlers(socket: Socket, userId: string) {
       // hides this banner and rings in-app from the socket event above.
       if (pushable) {
         void pushToUser(peer, {
-          title: me?.display_name ?? 'DualSphere',
+          title: me?.display_name ?? 'MinyMask',
           body: callKind === 'video' ? 'Incoming video call' : 'Incoming voice call',
           data: { type: 'call', callId: call.id, conversationId, kind: callKind },
           channelId: 'call_s1v0', // app's default call channel: ringtone, no vibration

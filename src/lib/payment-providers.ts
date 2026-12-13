@@ -100,7 +100,7 @@ async function sslcommerzCheckout(i: CheckoutInput) {
     fail_url: `${API()}/api/v1/payments/return/sslcommerz${i.app ? '?app=1' : ''}`,
     cancel_url: `${API()}/api/v1/payments/return/sslcommerz${i.app ? '?app=1' : ''}`,
     ipn_url: `${API()}/api/v1/payments/webhooks/sslcommerz`,
-    cus_name: i.customer.name.slice(0, 50) || 'DualSphere user',
+    cus_name: i.customer.name.slice(0, 50) || 'MinyMask user',
     cus_email: i.customer.email,
     // SSLCommerz requires these; the phone comes from the buyer at checkout and is not stored by us
     cus_add1: 'Online purchase', cus_city: 'N/A', cus_country: 'N/A', cus_phone: i.customer.phone ?? '',

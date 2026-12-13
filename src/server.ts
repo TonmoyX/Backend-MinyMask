@@ -41,7 +41,7 @@ async function main() {
   if (env.WORKER_IN_PROCESS === 'true') runWorker();
 
   server.listen(env.PORT, () => {
-    logger.info(`🚀 DualSphere API on http://localhost:${env.PORT}  (storage: ${storageDriver})`);
+    logger.info(`🚀 MinyMask API on http://localhost:${env.PORT}  (storage: ${storageDriver})`);
     startKeepAlive(); // Render free plan: don't fall asleep between visitors
   });
 

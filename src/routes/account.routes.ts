@@ -38,7 +38,7 @@ accountRoutes.get('/export', selfOrSuspended, reportLimiter, async (req, res) =>
   const userId = req.user?.id ?? req.suspended!.id;
   const data = await suspensionService.export(userId);
   res.set('Cache-Control', 'private, no-store');
-  res.set('Content-Disposition', `attachment; filename="dualsphere-${data.account.username}-${data.exportedAt.slice(0, 10)}.json"`);
+  res.set('Content-Disposition', `attachment; filename="minymask-${data.account.username}-${data.exportedAt.slice(0, 10)}.json"`);
   res.json(data);
 });
 

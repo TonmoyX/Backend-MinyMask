@@ -1,7 +1,7 @@
 // ═══════════════════════════════════════════════════════════════
 // Communities — spaces with their own rules, mods and anonymous-posting policy.
 //
-// Security rules (see DualSphere Next architecture):
+// Security rules (see MinyMask Next architecture):
 //  • Community roles are separate from platform roles; owners/mods never get Admin Panel powers.
 //  • Owners/mods can hide posts and remove members, but can NEVER unmask anonymous authors.
 //    Nothing here reads anonymous_post_links; ownership checks go through identityService (HMAC only).
@@ -35,7 +35,7 @@ const MAX_PINNED = 3;
 const MAX_RULES = 15;
 const RESERVED_SLUGS = new Set([
   'new', 'create', 'admin', 'administrator', 'api', 'settings', 'discover', 'explore', 'mine', 'popular', 'all', 'search',
-  'help', 'support', 'dualsphere', 'official', 'staff', 'moderator', 'mod', 'mods', 'security', 'login', 'signup', 'feed',
+  'help', 'support', 'minymask', 'dualsphere', 'official', 'staff', 'moderator', 'mod', 'mods', 'security', 'login', 'signup', 'feed',
 ]);
 
 interface Ctx {

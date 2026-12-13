@@ -69,7 +69,7 @@ const schema = z.object({
   SMTP_PORT: z.coerce.number().optional(),
   SMTP_USER: z.string().optional(),
   SMTP_PASS: z.string().optional(),
-  MAIL_FROM: z.string().default('DualSphere <no-reply@dualsphere.app>'),
+  MAIL_FROM: z.string().default('MinyMask <no-reply@dualsphere.app>'),
 
   // Seed admin
   SEED_ADMIN_EMAIL: z.string().default('admin@dualsphere.local'),
@@ -79,7 +79,7 @@ const schema = z.object({
   SEED_MODERATOR_USERNAME: z.string().default('moderator'),
   SEED_MODERATOR_PASSWORD: z.string().default('ModPass!2026'),
 
-  // ── DualSphere Next: money (Phase 2) ──
+  // ── MinyMask Next: money (Phase 2) ──
   // Encrypts payout details + KYC numbers. If unset, a sub-key is derived from IDENTITY_ENC_KEY.
   FINANCE_ENC_KEY: hex32.optional(),
   // The whole money system runs in US dollars (amounts in cents)
@@ -96,7 +96,7 @@ const schema = z.object({
   SSLCOMMERZ_STORE_PASSWORD: z.string().optional(),
   SSLCOMMERZ_SANDBOX: z.enum(['true', 'false']).default('true'),
 
-  // ── DualSphere Next: ads + AI (Phase 3) ──
+  // ── MinyMask Next: ads + AI (Phase 3) ──
   ADS_MIN_DAILY_BUDGET_MINOR: z.coerce.number().int().min(0).default(500), // $5
   ANTHROPIC_API_KEY: z.string().optional(),
   AI_MODEL_COPY: z.string().optional(),

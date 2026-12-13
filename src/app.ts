@@ -77,7 +77,7 @@ export function createApp() {
     express.static(UPLOAD_DIR, { dotfiles: 'deny', index: false, fallthrough: false }),
   );
 
-  // Brand icons (DualSphere black-hole logo)
+  // Brand icons (MinyMask logo)
   const publicDir = path.resolve(process.cwd(), 'public');
   const iconHeaders = { 'Cross-Origin-Resource-Policy': 'cross-origin', 'Cache-Control': 'public, max-age=86400' };
   app.get('/favicon.ico', (_req, res) => res.set(iconHeaders).sendFile(path.join(publicDir, 'favicon.ico')));

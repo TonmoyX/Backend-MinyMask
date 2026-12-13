@@ -1,6 +1,6 @@
-# DualSphere — Backend API
+# MinyMask — Backend API
 
-The REST + realtime API that powers **DualSphere**, a social network where every user can post in two ways:
+The REST + realtime API that powers **MinyMask**, a social network where every user can post in two ways:
 
 - **Identity mode**: a normal post shown with your name and avatar.
 - **Anonymous mode**: a post with no visible author. The link back to the author is encrypted and can only be opened by an admin, through an audited, MFA-protected process.

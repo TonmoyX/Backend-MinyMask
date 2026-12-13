@@ -51,7 +51,7 @@ export const settingsSchema = z.object({
     similarityThreshold: z.number().min(0.5).max(1),
     requireMfaForIdentityLookup: z.boolean(),
   }),
-  /** AI assistant (DualSphere AI). Also needs GROQ_API_KEY on the server — without it the assistant stays off whatever is set here. */
+  /** AI assistant (MinyMask AI). Also needs GROQ_API_KEY on the server — without it the assistant stays off whatever is set here. */
   ai: z.object({
     enabled: z.boolean(), // master switch for chat + every AI tool below
     perDay: z.number().int().min(0).max(1000), // AI requests per person per day (chat messages, anonymity checks)
@@ -78,11 +78,11 @@ export type SettingsSection = keyof Settings;
 
 export const DEFAULT_SETTINGS: Settings = {
   site: {
-    name: 'DualSphere',
+    name: 'MinyMask',
     tagline: 'Be yourself. Or be no one.',
     description: 'A dual-mode social platform: post with your identity, or speak freely and anonymously — with zero-leakage privacy.',
     logoUrl: null,
-    footerText: '© DualSphere. Privacy by design.',
+    footerText: '© MinyMask. Privacy by design.',
     announcement: { enabled: false, text: '', variant: 'info', link: null },
   },
   features: {

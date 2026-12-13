@@ -17,7 +17,7 @@ import { cleanText } from '../lib/text.js';
 import type { AuthUser } from '../types/index.js';
 import {
   type AdSetInput, adSetOut, adSetValues, adsService, campaignOut, creativeOut, type CreativeInput, insertAdSet, insertCreatives,
-  policyCheck, readToken, STAFF_PAUSE, submitForDelivery, type Targeting, viewerHash,
+  policyCheck, isStaffPause, readToken, STAFF_PAUSE, STAFF_PAUSE_LIKE, submitForDelivery, type Targeting, viewerHash,
 } from './ads.service.js';
 import { auditService } from './audit.service.js';
 import { requireBusinessRole } from './business.service.js';
@@ -28,7 +28,9 @@ export type Range = 'today' | '7d' | '30d' | 'lifetime';
 /** SQL for the start of a range (Range is a validated enum, never user text). */
 const since = (r: Range) => ({ today: `date_trunc('day', now())`, '7d': `now() - interval '7 days'`, '30d': `now() - interval '30 days'`, lifetime: `'epoch'::timestamptz` })[r];
 const REPORTS_TO_AUTOPAUSE = 5;
-const AUTO_PAUSE_REASON = 'Paused automatically after several reports — under review by DualSphere';
+const AUTO_PAUSE_REASON = 'Paused automatically after several reports — under review by MinyMask';
+// Saved with the ad — matched without the site's name, so ones from before the rename still count
+const isAutoPause = (reason: unknown) => typeof reason === 'string' && reason.startsWith('Paused automatically after several reports');
 
 const METRICS = `count(*) FILTER (WHERE kind = 'impression')::int AS impressions,
   count(DISTINCT viewer_hash) FILTER (WHERE kind = 'impression')::int AS reach,
@@ -312,7 +314,7 @@ export const adsManager = {
     if (!headline) throw badRequest('HEADLINE_REQUIRED', 'Every ad needs a headline');
     const body = cleanText(input.body ?? '').slice(0, 600);
     const p = policyCheck(`${headline}\n${body}`);
-    if (p.flags.length) throw badRequest('AD_POLICY', `This ad can't run on DualSphere (${p.flags.map((f) => f.replace(/_/g, ' ')).join(', ')}). See the advertising policy.`);
+    if (p.flags.length) throw badRequest('AD_POLICY', `This ad can't run on MinyMask (${p.flags.map((f) => f.replace(/_/g, ' ')).join(', ')}). See the advertising policy.`);
     // Keep files that were already on the ad; claim only newly uploaded ones
     const current = (cr.media ?? []) as { id: string; url: string }[];
     const ids = (input.mediaIds ?? current.map((m) => m.id)).slice(0, 5);
@@ -338,7 +340,7 @@ export const adsManager = {
       await query(`UPDATE ad_creatives SET status = 'paused', review_reason = 'Paused by you' WHERE id = $1`, [creativeId]);
     } else {
       if (cr.status !== 'paused') throw badRequest('BAD_STATE', 'Only paused ads can be turned back on');
-      if (cr.review_reason === AUTO_PAUSE_REASON) throw forbidden('UNDER_REVIEW', 'This ad is under review after reports — DualSphere will turn it back on if it follows the rules');
+      if (isAutoPause(cr.review_reason)) throw forbidden('UNDER_REVIEW', 'This ad is under review after reports — MinyMask will turn it back on if it follows the rules');
       await query(`UPDATE ad_creatives SET status = 'approved', review_reason = NULL WHERE id = $1`, [creativeId]);
     }
     return adsService.getCampaign(user, cr.campaign_id);
@@ -372,7 +374,7 @@ export const adsManager = {
     const hobbies = ((me?.hobbies ?? []) as string[]).map((h) => h.toLowerCase());
     const interests = (t.interests ?? []).filter((i) => hobbies.includes(i));
     if (interests.length) reasons.push(`They want to reach people interested in ${interests.join(', ')} (from the hobbies on your profile).`);
-    reasons.push('DualSphere never uses your messages or your anonymous posts to choose ads.');
+    reasons.push('MinyMask never uses your messages or your anonymous posts to choose ads.');
     return { business: { name: a.business_name, slug: a.business_slug }, reasons };
   },
 
@@ -396,7 +398,7 @@ export const adsManager = {
       return false;
     });
     emit.staff('admin:ad-report', { creativeId: a.id });
-    if (paused && a.owner_id) await notificationService.create({ userId: a.owner_id, type: 'system', message: `An ad from ${a.business_name} was paused after several reports. DualSphere is reviewing it.` }).catch(() => {});
+    if (paused && a.owner_id) await notificationService.create({ userId: a.owner_id, type: 'system', message: `An ad from ${a.business_name} was paused after several reports. MinyMask is reviewing it.` }).catch(() => {});
     return { ok: true };
   },
 
@@ -425,7 +427,7 @@ export const adsManager = {
     const params: unknown[] = [];
     const where = ['k.archived_at IS NULL'];
     if (f.status && f.status !== 'all') {
-      if (f.status === 'staff_paused') { params.push(`${STAFF_PAUSE}%`); where.push(`k.pause_reason LIKE $${params.length}`); }
+      if (f.status === 'staff_paused') { params.push(STAFF_PAUSE_LIKE); where.push(`k.pause_reason LIKE $${params.length}`); }
       else { params.push(f.status); where.push(`k.status = $${params.length}`); }
     }
     if (f.q) { params.push(`%${f.q.replace(/[%_\\]/g, '\\$&')}%`); where.push(`(k.name ILIKE $${params.length} OR b.name ILIKE $${params.length})`); }
@@ -451,17 +453,17 @@ export const adsManager = {
         const r = await c.query(`UPDATE ad_campaigns SET status = 'paused', pause_reason = $2, updated_at = now() WHERE id = $1 AND status IN ('active','pending_review','paused')`, [campaignId, `${STAFF_PAUSE}: ${why}`]);
         if (!r.rowCount) throw badRequest('BAD_STATE', 'This campaign has ended');
       } else if (action === 'resume') {
-        if (!String(k.pause_reason ?? '').startsWith(STAFF_PAUSE)) throw badRequest('BAD_STATE', 'Only campaigns paused by staff can be resumed here');
+        if (!isStaffPause(k.pause_reason)) throw badRequest('BAD_STATE', 'Only campaigns paused by staff can be resumed here');
         await c.query(`UPDATE ad_campaigns SET status = 'paused', pause_reason = 'Paused by you', updated_at = now() WHERE id = $1`, [campaignId]);
         await submitForDelivery(c, campaignId, k.business_id);
       } else {
-        await c.query(`UPDATE ad_campaigns SET status = 'completed', pause_reason = $2, updated_at = now() WHERE id = $1`, [campaignId, `Ended by DualSphere staff: ${why}`]);
+        await c.query(`UPDATE ad_campaigns SET status = 'completed', pause_reason = $2, updated_at = now() WHERE id = $1`, [campaignId, `Ended by MinyMask staff: ${why}`]);
       }
       await auditService.log({ actorId: actor.id, actorRole: actor.role, action: `AD_CAMPAIGN_STAFF_${action.toUpperCase()}`, targetId: campaignId, targetType: 'ad_campaign', metadata: { business: k.business_name, name: k.name, reason: why || null } }, c);
     });
     if (k.owner_id) {
-      const msg = action === 'pause' ? `Your campaign “${k.name}” was paused by DualSphere staff: ${why}`
-        : action === 'resume' ? `Your campaign “${k.name}” can run again` : `Your campaign “${k.name}” was ended by DualSphere staff: ${why}`;
+      const msg = action === 'pause' ? `Your campaign “${k.name}” was paused by MinyMask staff: ${why}`
+        : action === 'resume' ? `Your campaign “${k.name}” can run again` : `Your campaign “${k.name}” was ended by MinyMask staff: ${why}`;
       await notificationService.create({ userId: k.owner_id, type: 'system', message: msg }).catch(() => {});
     }
     return { ok: true };
@@ -489,7 +491,7 @@ export const adsManager = {
     if (!cr) throw notFound('Ad');
     if (action === 'takedown') {
       await adsService.review(actor, creativeId, false, reason);
-    } else if (cr.status === 'paused' && cr.review_reason === AUTO_PAUSE_REASON) {
+    } else if (cr.status === 'paused' && isAutoPause(cr.review_reason)) {
       await query(`UPDATE ad_creatives SET status = 'approved', review_reason = NULL WHERE id = $1`, [creativeId]);
     }
     await tx(async (c) => {

@@ -1,8 +1,8 @@
 {
-  "name": "dualsphere-api",
+  "name": "minymask-api",
   "version": "1.0.0",
   "private": true,
-  "description": "DualSphere API — Express + PostgreSQL + JWT + Cloudflare R2 + Socket.io",
+  "description": "MinyMask API — Express + PostgreSQL + JWT + Cloudflare R2 + Socket.io",
   "type": "module",
   "scripts": {
     "dev": "tsx watch --env-file=.env src/server.ts",

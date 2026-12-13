@@ -78,7 +78,7 @@ export const payoutService = {
     const cp = await one('SELECT kyc_status FROM creator_profiles WHERE user_id = $1', [user.id]);
     if (!cp) throw forbidden('NOT_CREATOR', 'Turn on creator tools first');
     if (cp.kyc_status === 'verified') throw conflict('KYC_VERIFIED', 'Your identity is already verified');
-    if (cp.kyc_status === 'on_hold' || cp.kyc_status === 'suspended') throw forbidden('KYC_LOCKED', 'Your identity check is under review by DualSphere — contact support');
+    if (cp.kyc_status === 'on_hold' || cp.kyc_status === 'suspended') throw forbidden('KYC_LOCKED', 'Your identity check is under review by MinyMask — contact support');
     const idn = input.idNumber.replace(/[\s-]/g, '').toUpperCase();
     if (!/^[A-Z0-9]{6,20}$/.test(idn)) throw badRequest('BAD_ID', 'Enter the ID number as shown on the document');
     await tx(async (c) => {

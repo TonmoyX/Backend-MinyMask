@@ -25,7 +25,7 @@ export async function pingDb(): Promise<{ ok: boolean; ms: number }> {
   }
 }
 
-/** GET / — human-friendly landing page for the API ("DualSphere Engine"). */
+/** GET / — human-friendly landing page for the API ("MinyMask Engine"). */
 export async function enginePage(_req: Request, res: Response) {
   const db = await pingDb();
   const uptime = formatUptime(process.uptime());
@@ -43,7 +43,7 @@ export async function enginePage(_req: Request, res: Response) {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="refresh" content="30">
-<title>DualSphere Engine</title>
+<title>MinyMask Engine</title>
 <link rel="icon" href="/favicon.ico" sizes="any">
 <link rel="icon" type="image/png" href="/icon.png">
 <style>
@@ -87,8 +87,8 @@ export async function enginePage(_req: Request, res: Response) {
 <div class="grid"></div>
 <main>
   <div class="tag"><span class="dot"></span>${allOk ? 'All systems operational' : 'Degraded'}</div>
-  <h1>DualSphere Engine</h1>
-  <p class="sub">The API core powering DualSphere — auth, feed, messaging, realtime and media.</p>
+  <h1>MinyMask Engine</h1>
+  <p class="sub">The API core powering MinyMask — auth, feed, messaging, realtime and media.</p>
   <section class="stats">
     <div class="stat"><div class="k">API</div><div class="v ok">Online</div></div>
     <div class="stat"><div class="k">Database</div><div class="v ${db.ok ? 'ok' : 'bad'}">${db.ok ? `${db.ms} ms` : 'Down'}</div></div>

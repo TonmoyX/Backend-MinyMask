@@ -14,7 +14,7 @@ export type Badge = 'none' | 'verified' | 'official' | 'partner' | 'trusted';
 export const BADGES: Badge[] = ['none', 'verified', 'official', 'partner', 'trusted'];
 const RANK: Record<BusinessRole, number> = { analyst: 1, admin: 2, owner: 3 };
 const MAX_OWNED = 3;
-const RESERVED = new Set(['admin', 'api', 'dualsphere', 'official', 'support', 'staff', 'ads', 'business', 'new', 'create', 'settings']);
+const RESERVED = new Set(['admin', 'api', 'minymask', 'dualsphere', 'official', 'support', 'staff', 'ads', 'business', 'new', 'create', 'settings']);
 export const CATEGORIES = ['retail', 'food', 'fashion', 'electronics', 'education', 'services', 'health_beauty', 'travel', 'real_estate', 'entertainment', 'nonprofit', 'other'] as const;
 
 const out = (b: any, role?: BusinessRole | null) => ({
@@ -133,7 +133,7 @@ export const businessService = {
 
   /**
    * Owner deletes the page: it disappears, its campaigns end, nothing more is spent. The remaining ad balance stays
-   * on record (not lost) so DualSphere support can refund it.
+   * on record (not lost) so MinyMask support can refund it.
    */
   async remove(businessId: string, user: AuthUser, confirmName: string) {
     const b = await requireBusinessRole(businessId, user, 'owner');

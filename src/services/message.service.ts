@@ -187,7 +187,7 @@ async function pushMessage(row: any, userIds: string[]) {
     );
     const media = Array.isArray(row.media) ? row.media : [];
     const text = preview({ kind: row.kind, content: row.content ?? '', unsent: false, removed: false, mediaCount: media.length, mediaType: media[0]?.type ?? null });
-    const sender = row.is_anonymous ? 'Anonymous' : (row.display_name ?? 'DualSphere');
+    const sender = row.is_anonymous ? 'Anonymous' : (row.display_name ?? 'MinyMask');
     for (const r of rows) {
       if (r.muted) continue;
       void pushToUser(r.user_id, {

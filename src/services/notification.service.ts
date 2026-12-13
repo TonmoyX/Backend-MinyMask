@@ -69,7 +69,7 @@ async function pushNotification(n: NewNotification, id: string) {
     const body = verb ? `${who} ${verb}` : (n.message ?? '').slice(0, 160);
     if (!body) return;
     await pushToUser(n.userId, {
-      title: verb ? 'DualSphere' : n.type === 'security' ? 'Security alert' : 'DualSphere',
+      title: verb ? 'MinyMask' : n.type === 'security' ? 'Security alert' : 'MinyMask',
       body,
       data: { type: 'notification', id, kind: n.type, postId: n.postId ?? null, username },
       channelId: 'default',

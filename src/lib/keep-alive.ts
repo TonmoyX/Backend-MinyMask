@@ -21,7 +21,7 @@ export function startKeepAlive() {
   const every = env.KEEP_ALIVE_MINUTES * 60_000;
   const ping = async () => {
     try {
-      const res = await fetch(url, { headers: { 'user-agent': 'DualSphere-keep-alive' }, signal: AbortSignal.timeout(20_000) });
+      const res = await fetch(url, { headers: { 'user-agent': 'MinyMask-keep-alive' }, signal: AbortSignal.timeout(20_000) });
       if (!res.ok) logger.warn({ status: res.status }, 'Keep-alive ping got a non-200 answer');
     } catch (err) {
       logger.warn({ err: (err as Error).message }, 'Keep-alive ping failed');

@@ -19,7 +19,7 @@ async function upsertUser(u: { username: string; email: string; password: string
   return row!.id as string;
 }
 
-console.log('Seeding DualSphere…');
+console.log('Seeding MinyMask…');
 
 for (const [key, value] of Object.entries(DEFAULT_SETTINGS)) {
   await query('INSERT INTO settings (key, value) VALUES ($1, $2) ON CONFLICT (key) DO NOTHING', [key, JSON.stringify(value)]);
@@ -28,7 +28,7 @@ console.log('  ✓ default settings');
 
 const adminId = await upsertUser({
   username: env.SEED_ADMIN_USERNAME, email: env.SEED_ADMIN_EMAIL, password: env.SEED_ADMIN_PASSWORD,
-  displayName: 'DualSphere Admin', role: 'admin', bio: 'Platform administrator.',
+  displayName: 'MinyMask Admin', role: 'admin', bio: 'Platform administrator.',
 });
 await upsertUser({ username: env.SEED_MODERATOR_USERNAME, email: env.SEED_MODERATOR_EMAIL, password: env.SEED_MODERATOR_PASSWORD, displayName: 'Mod Squad', role: 'moderator' });
 const demo = [
@@ -46,7 +46,7 @@ if (countRows[0].n === 0) {
     { by: demo[0]!, mode: 'anonymous', text: 'My manager takes credit for my work in every meeting. How do you handle this without burning bridges?', ago: 150 },
     { by: demo[1]!, mode: 'identity', text: 'Tip: Postgres keyset pagination (WHERE (created_at, id) < ($1, $2)) beats OFFSET at scale. Your feed will thank you.', ago: 90 },
     { by: demo[2]!, mode: 'anonymous', text: 'I finally told my family I want to change careers. It went better than I feared. If you\'re scared to have that conversation — you might be surprised.', ago: 45 },
-    { by: adminId, mode: 'identity', text: 'Welcome to DualSphere 👋 Post as yourself, or post anonymously — your anonymous posts are never linked to your profile.', ago: 10 },
+    { by: adminId, mode: 'identity', text: 'Welcome to MinyMask 👋 Post as yourself, or post anonymously — your anonymous posts are never linked to your profile.', ago: 10 },
   ];
   for (const s of samples) {
     await tx(async (c) => {

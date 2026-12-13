@@ -7,7 +7,7 @@ import { logger } from './logger.js';
  *   BREVO_API_KEY / RESEND_API_KEY → HTTPS API (works where SMTP ports are blocked, e.g. Render)
  *   SMTP_HOST (+ SMTP_USER / SMTP_PASS) → any SMTP server (Gmail app password, Zoho, …)
  *   nothing → development only: the email is printed to the log so the link can be clicked from the terminal.
- * MAIL_FROM must be an address/domain the provider has verified, e.g. "DualSphere <you@gmail.com>".
+ * MAIL_FROM must be an address/domain the provider has verified, e.g. "MinyMask <you@gmail.com>".
  */
 const smtp = env.SMTP_HOST
   ? nodemailer.createTransport({
@@ -25,7 +25,7 @@ if (mailProvider === 'log' && env.NODE_ENV === 'production') {
 
 function parseFrom(from: string) {
   const m = from.match(/^\s*(.*?)\s*<([^>]+)>\s*$/);
-  return m ? { name: m[1] || 'DualSphere', email: m[2] } : { name: 'DualSphere', email: from.trim() };
+  return m ? { name: m[1] || 'MinyMask', email: m[2] } : { name: 'MinyMask', email: from.trim() };
 }
 
 /** Sends an email. Returns true when the provider accepted it. Never throws. */
@@ -72,22 +72,22 @@ function layout(title: string, intro: string, button: { label: string; url: stri
 ${button ? `<tr><td align="center" style="padding-bottom:24px"><a href="${esc(button.url)}" style="display:inline-block;background:#5b4cf0;color:#ffffff;text-decoration:none;font-weight:600;font-size:15px;padding:12px 28px;border-radius:999px">${esc(button.label)}</a></td></tr>
 <tr><td style="font-size:12px;color:#9ca3af;padding-bottom:16px;word-break:break-all">Or open this link: ${esc(button.url)}</td></tr>` : ''}
 <tr><td style="font-size:13px;color:#6b7280">${esc(outro)}</td></tr>
-</table><p style="font-size:12px;color:#9ca3af">DualSphere</p></td></tr></table></body></html>`;
+</table><p style="font-size:12px;color:#9ca3af">MinyMask</p></td></tr></table></body></html>`;
 }
 
 export const mailTemplates = {
   verify: (link: string) => ({
-    subject: 'Verify your DualSphere email',
-    text: `Welcome to DualSphere!\n\nConfirm your email address by opening this link (valid 24h):\n${link}\n\nIf you didn't sign up, ignore this email.`,
-    html: layout('Confirm your email', 'Welcome to DualSphere! Confirm your email address to start posting, commenting and messaging. The link is valid for 24 hours.', { label: 'Verify email', url: link }, "If you didn't sign up, you can ignore this email."),
+    subject: 'Verify your MinyMask email',
+    text: `Welcome to MinyMask!\n\nConfirm your email address by opening this link (valid 24h):\n${link}\n\nIf you didn't sign up, ignore this email.`,
+    html: layout('Confirm your email', 'Welcome to MinyMask! Confirm your email address to start posting, commenting and messaging. The link is valid for 24 hours.', { label: 'Verify email', url: link }, "If you didn't sign up, you can ignore this email."),
   }),
   reset: (link: string) => ({
-    subject: 'Reset your DualSphere password',
-    text: `Someone requested a password reset for your DualSphere account.\n\nReset it here (valid 1h):\n${link}\n\nIf this wasn't you, you can ignore this email — your password won't change.`,
-    html: layout('Reset your password', 'Someone requested a password reset for your DualSphere account. The link is valid for 1 hour.', { label: 'Reset password', url: link }, "If this wasn't you, ignore this email — your password won't change."),
+    subject: 'Reset your MinyMask password',
+    text: `Someone requested a password reset for your MinyMask account.\n\nReset it here (valid 1h):\n${link}\n\nIf this wasn't you, you can ignore this email — your password won't change.`,
+    html: layout('Reset your password', 'Someone requested a password reset for your MinyMask account. The link is valid for 1 hour.', { label: 'Reset password', url: link }, "If this wasn't you, ignore this email — your password won't change."),
   }),
   newDevice: (when: string, ua: string) => ({
-    subject: 'New sign-in to your DualSphere account',
+    subject: 'New sign-in to your MinyMask account',
     text: `We noticed a sign-in from a new device at ${when}.\nDevice: ${ua}\n\nIf this was you, no action is needed. Otherwise, reset your password and revoke sessions from Settings → Security.`,
     html: layout('New sign-in to your account', `We noticed a sign-in from a new device at ${when}. Device: ${ua}`, null, 'If this was you, no action is needed. Otherwise, reset your password and sign out other sessions from Settings → Security.'),
   }),

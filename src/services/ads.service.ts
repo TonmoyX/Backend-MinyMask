@@ -78,7 +78,7 @@ function cleanTargeting(t: Targeting | undefined): Targeting {
   return { geo: list(t?.geo, 10), ageMin, ageMax, interests: list(t?.interests, 15), genders: genders.length === 2 ? [] : genders };
 }
 
-/** Validate an ad set and turn it into column values. Lowest cost uses DualSphere's standard price; bid cap uses yours. */
+/** Validate an ad set and turn it into column values. Lowest cost uses MinyMask's standard price; bid cap uses yours. */
 export function adSetValues(input: AdSetInput, dailyBudgetMinor: number) {
   const placements = [...new Set((input.placements?.length ? input.placements : PLACEMENTS).filter((p) => PLACEMENTS.includes(p)))];
   if (!placements.length) throw badRequest('PLACEMENTS', 'Pick at least one placement');
@@ -145,11 +145,14 @@ export const campaignOut = (c: any) => ({
   dailyBudgetMinor: Number(c.daily_budget_minor), totalBudgetMinor: c.total_budget_minor != null ? Number(c.total_budget_minor) : null,
   spentMinor: Math.floor(Number(c.spent_micro) / 1_000_000), todaySpentMinor: c.spend_day && new Date(c.spend_day).toDateString() === new Date().toDateString() ? Math.floor(Number(c.day_spent_micro) / 1_000_000) : 0,
   startsAt: c.starts_at, endsAt: c.ends_at, pauseReason: c.pause_reason, createdAt: c.created_at, updatedAt: c.updated_at, archivedAt: c.archived_at ?? null,
-  staffPaused: typeof c.pause_reason === 'string' && c.pause_reason.startsWith(STAFF_PAUSE),
+  staffPaused: isStaffPause(c.pause_reason),
   impressions: c.impressions != null ? Number(c.impressions) : undefined, clicks: c.clicks != null ? Number(c.clicks) : undefined,
 });
 
-export const STAFF_PAUSE = 'Paused by DualSphere staff';
+export const STAFF_PAUSE = 'Paused by MinyMask staff';
+/** The reason is saved with the campaign, so ones written under the site's earlier name have to match as well. */
+export const STAFF_PAUSE_LIKE = 'Paused by % staff%';
+export const isStaffPause = (reason: unknown) => typeof reason === 'string' && /^Paused by \S+ staff/.test(reason);
 
 /** Insert creatives (policy-checked) for an ad set. Returns ids + whether any needs human review. */
 export async function insertCreatives(
@@ -166,7 +169,7 @@ export async function insertCreatives(
     const flags = [...new Set([...p.flags, ...(opts.extraFlags ?? [])])];
     const claims = [...new Set([...p.claims, ...(opts.extraClaims ?? [])])].slice(0, 10);
     // Restricted categories are refused outright (there is no human review step any more)
-    if (flags.length) throw badRequest('AD_POLICY', `This ad can't run on DualSphere (${flags.map((f) => f.replace(/_/g, ' ')).join(', ')}). See the advertising policy.`);
+    if (flags.length) throw badRequest('AD_POLICY', `This ad can't run on MinyMask (${flags.map((f) => f.replace(/_/g, ' ')).join(', ')}). See the advertising policy.`);
     const { rows } = await c.query(
       `INSERT INTO ad_creatives (ad_set_id, campaign_id, variant_label, headline, body, cta, link_url, media, hashtags, language, source, job_id, policy_flags, claims_to_verify, claims_confirmed, status, reviewed_at)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, 'approved', now()) RETURNING id`,
@@ -305,7 +308,7 @@ export const adsService = {
         await cl.query(`UPDATE ad_campaigns SET status = 'paused', pause_reason = 'Paused by you', updated_at = now() WHERE id = $1`, [campaignId]);
       } else if (action === 'resume') {
         if (c.status !== 'paused') throw badRequest('BAD_STATE', 'Only paused campaigns can be resumed');
-        if (String(c.pause_reason ?? '').startsWith(STAFF_PAUSE)) throw forbidden('STAFF_PAUSED', `${c.pause_reason}. Contact DualSphere support.`);
+        if (isStaffPause(c.pause_reason)) throw forbidden('STAFF_PAUSED', `${c.pause_reason}. Contact MinyMask support.`);
         if (b.is_suspended) throw forbidden('BUSINESS_SUSPENDED', 'This business is suspended');
         const ok = await cl.query(`SELECT 1 FROM ad_creatives WHERE campaign_id = $1 AND status = 'approved'`, [campaignId]);
         if (!ok.rowCount) throw badRequest('NO_APPROVED_ADS', 'No live ads left in this campaign');
@@ -509,7 +512,7 @@ export const adsService = {
         }
       } else {
         const left = await c.query(`SELECT 1 FROM ad_creatives WHERE campaign_id = $1 AND status IN ('pending_review','approved')`, [x.campaign_id]);
-        if (!left.rowCount) await c.query(`UPDATE ad_campaigns SET status = 'rejected', pause_reason = 'Ad removed by DualSphere staff', updated_at = now() WHERE id = $1`, [x.campaign_id]);
+        if (!left.rowCount) await c.query(`UPDATE ad_campaigns SET status = 'rejected', pause_reason = 'Ad removed by MinyMask staff', updated_at = now() WHERE id = $1`, [x.campaign_id]);
       }
       await auditService.log({ actorId: actor.id, actorRole: actor.role, action: approve ? 'AD_APPROVE' : 'AD_REJECT', targetId: creativeId, targetType: 'ad', metadata: { campaignId: x.campaign_id, reason: why || null } }, c);
       return x;
@@ -517,7 +520,7 @@ export const adsService = {
     if (r.owner_id) {
       await notificationService.create({
         userId: r.owner_id, type: 'system',
-        message: approve ? `An ad in “${r.name}” was approved` : `An ad in “${r.name}” was taken down by DualSphere staff: ${why}`,
+        message: approve ? `An ad in “${r.name}” was approved` : `An ad in “${r.name}” was taken down by MinyMask staff: ${why}`,
       }).catch(() => {});
     }
     return { ok: true };
@@ -543,7 +546,7 @@ export async function deleteCreative(actor: AuthUser, creativeId: string, reason
     await c.query('DELETE FROM ad_creatives WHERE id = $1', [creativeId]);
     const left = await c.query('SELECT 1 FROM ad_creatives WHERE campaign_id = $1', [x.campaign_id]);
     if (!left.rowCount) {
-      await c.query(`UPDATE ad_campaigns SET status = 'completed', pause_reason = 'Ad deleted by DualSphere staff', updated_at = now() WHERE id = $1`, [x.campaign_id]);
+      await c.query(`UPDATE ad_campaigns SET status = 'completed', pause_reason = 'Ad deleted by MinyMask staff', updated_at = now() WHERE id = $1`, [x.campaign_id]);
     }
     await auditService.log({
       actorId: actor.id, actorRole: actor.role, action: 'AD_DELETE', targetId: creativeId, targetType: 'ad',
@@ -554,7 +557,7 @@ export async function deleteCreative(actor: AuthUser, creativeId: string, reason
   // Files that nothing else uses any more are removed from storage
   for (const m of (r.media ?? []) as { url: string }[]) await mediaService.releaseIfUnused(m.url).catch(() => {});
   if (r.owner_id) {
-    await notificationService.create({ userId: r.owner_id, type: 'system', message: `An ad in “${r.campaign_name}” was removed by DualSphere staff: ${why}` }).catch(() => {});
+    await notificationService.create({ userId: r.owner_id, type: 'system', message: `An ad in “${r.campaign_name}” was removed by MinyMask staff: ${why}` }).catch(() => {});
   }
   return { ok: true };
 }
