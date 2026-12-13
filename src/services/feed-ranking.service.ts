@@ -26,7 +26,7 @@ import { type FeedOptions, feedWhere, hydratePosts, POST_COLUMNS } from './feed.
 const WINDOW_DAYS = 21;          // look this far back for candidates…
 const WIDE_WINDOW_DAYS = 365;    // …or further when the network is quiet
 const MAX_CANDIDATES = 500;
-const SESSION_HOURS = 6;
+const SESSION_HOURS = 48;        // long enough that a feed left open overnight can still be scrolled on
 
 type Kind = 'video' | 'photo' | 'text';
 
@@ -46,6 +46,18 @@ export interface Signals {
 
 const kindOf = (c: { media: { type: string }[] | null; is_share?: boolean }): Kind =>
   c.media?.some((m) => m.type === 'video') ? 'video' : c.media?.length ? 'photo' : 'text';
+
+/**
+ * How far a post sinks once the viewer has seen it: almost out of sight at first, recovering a little over the days,
+ * and further down with every extra time it was seen — so unseen posts (even older ones) come first, and when there
+ * is nothing new left the seen ones take turns instead of the same video leading every visit.
+ * Your own post counts as seen (you made it), whether or not the app reported it.
+ */
+function seenFactor(c: Candidate, now: number) {
+  if (!c.views) return c.own ? 0.1 : 1;
+  const agoH = c.last_seen_at ? (now - new Date(c.last_seen_at).getTime()) / 3_600_000 : 99;
+  return (agoH < 2 ? 0.01 : agoH < 24 ? 0.02 : agoH < 72 ? 0.05 : 0.1) / c.views;
+}
 
 /** Score one candidate. Exported for tests. */
 export function scorePost(c: Candidate, s: Signals, now = Date.now()) {
@@ -83,11 +95,8 @@ export function scorePost(c: Candidate, s: Signals, now = Date.now()) {
   // New from people you're close to and you haven't seen it yet → give it a chance near the top
   if ((c.friend || c.following) && !c.views && ageH < 6) score *= 1.5;
 
-  // Already seen: push it down hard (very hard if seen in the last 2 hours) so the top of the feed keeps changing
-  if (c.views) {
-    const seenAgoH = c.last_seen_at ? (now - new Date(c.last_seen_at).getTime()) / 3_600_000 : 99;
-    score *= (seenAgoH < 2 ? 0.03 : 0.2) / (1 + Math.log(c.views));
-  }
+  // Already seen: push it down hard so the top of the feed keeps changing
+  score *= seenFactor(c, now);
   // Your own brand-new post shows at the top for you (like Facebook) until you've seen it a couple of times
   if (c.own && ageH < 0.5 && (c.views ?? 0) < 2) score += 1000;
   return score;
@@ -117,12 +126,8 @@ export function scoreReel(c: Candidate, s: Signals, now = Date.now()) {
   const decay = 1 / Math.pow(ageH / 24 + 1, 0.8);
   let score = rel * engagement * quality * s.taste.video * decay;
 
-  if (!c.views) score *= c.own ? 1 : 1.6; // never watched → show it
-  else {
-    const seenAgoH = c.last_seen_at ? (now - new Date(c.last_seen_at).getTime()) / 3_600_000 : 99;
-    score *= (seenAgoH < 2 ? 0.02 : 0.15) / (1 + Math.log(c.views));
-  }
-  return score;
+  if (!c.views && !c.own) score *= 1.6; // never watched → show it
+  return score * seenFactor(c, now);
 }
 
 /** Re-order so one person never fills the top: no two in a row, max two per person in the first 30. */
@@ -222,7 +227,8 @@ async function loadTaste(viewerId: string): Promise<Record<Kind, number>> {
   return { video: t('video'), photo: t('photo'), text: t('text') };
 }
 
-async function buildSession(opts: FeedOptions) {
+/** `continuing`: the viewer was already scrolling and their saved ranking is gone — leave out what they've just seen. */
+async function buildSession(opts: FeedOptions, continuing = false) {
   const viewer = opts.viewer;
   const load = async (days: number) => {
     const params: unknown[] = [];
@@ -261,16 +267,19 @@ async function buildSession(opts: FeedOptions) {
 
   const now = Date.now();
   const reels = opts.media === 'video';
+  const shuffle = (by: number) => 1 - by + Math.random() * 2 * by;
   const scored = rows.map((r) => {
     const sig = { affinity: r.author_id ? (affinity.get(r.author_id) ?? 0) : 0, friendEngagers: friendEngagers.get(r.id) ?? 0, taste };
     return {
       ...r,
-      // Reels shuffle more per visit (±30%) than the main feed (±10%)
-      score: reels ? scoreReel(r, sig, now) * (0.7 + Math.random() * 0.6) : scorePost(r, sig, now) * (0.9 + Math.random() * 0.2),
+      // Reels shuffle more per visit (±30%) than the main feed (±10%). Posts already seen shuffle the most (±60%):
+      // on a quiet day, when everything has been seen, the feed still doesn't open with the same post every time
+      score: (reels ? scoreReel(r, sig, now) : scorePost(r, sig, now)) * shuffle(r.views ? 0.6 : reels ? 0.3 : 0.1),
     };
   });
   scored.sort((a, b) => b.score - a.score);
-  const ordered = diversify(scored);
+  const justSeen = (r: Candidate) => !!r.last_seen_at && now - new Date(r.last_seen_at).getTime() < 2 * SESSION_HOURS * 3_600_000;
+  const ordered = diversify(continuing ? scored.filter((r) => !justSeen(r)) : scored);
   const oldest = rows.at(-1);
   const { rows: s } = await query<{ id: string }>(
     'INSERT INTO feed_sessions (user_id, post_ids, floor_ts, floor_id) VALUES ($1, $2, $3, $4) RETURNING id',
@@ -299,7 +308,7 @@ export async function rankedFeed(opts: FeedOptions) {
       offset = Number(m[2]);
     }
   }
-  if (!session) session = await buildSession(opts);
+  if (!session) session = await buildSession(opts, !!m);
   if (!session) return { posts: [], cursor: null, hasMore: false };
 
   const ids = session.postIds.slice(offset, offset + limit);
@@ -355,6 +364,6 @@ export async function markSeen(userId: string, postIds: string[]) {
 }
 
 export async function cleanupFeedSessions() {
-  await query(`DELETE FROM feed_sessions WHERE created_at < now() - interval '1 day'`);
+  await query('DELETE FROM feed_sessions WHERE created_at < now() - make_interval(hours => $1)', [SESSION_HOURS]);
   await query(`DELETE FROM author_snoozes WHERE until < now()`);
 }
