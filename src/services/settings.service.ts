@@ -139,7 +139,7 @@ export const DEFAULT_SETTINGS: Settings = {
   },
   app: {
     latestVersionCode: 0, latestVersionName: '', minVersionCode: 0, apkUrl: null, releaseNotes: '', installUrl: null,
-    showOnLogin: true, showOnFeed: true, showOnMenu: true, installTitle: 'Get the Android app', installText: 'Calls, notifications and chats on your phone.',
+    showOnLogin: true, showOnFeed: true, showOnMenu: true, installTitle: 'Get the Android app', installText: 'Be no one. Anonymous posts and group chats, private AI, messages and calls.',
   },
 };
 
