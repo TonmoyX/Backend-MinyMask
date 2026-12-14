@@ -70,6 +70,12 @@ export const settingsSchema = z.object({
     minVersionCode: z.number().int().min(0).max(1_000_000), // below this the app must update (0 = never forced)
     apkUrl: z.string().url().refine((u) => u.startsWith('https://'), 'Use an https:// link').nullable(),
     releaseNotes: z.string().max(1000),
+    // "Get the Android app" card on the website (only shown while apkUrl is set)
+    showOnLogin: z.boolean(), // log-in page
+    showOnFeed: z.boolean(), // left of the feed, under the filter
+    showOnMenu: z.boolean(), // phone Menu page (profile icon), under the profile card
+    installTitle: z.string().trim().max(40),
+    installText: z.string().trim().max(120),
   }),
 });
 
@@ -128,7 +134,10 @@ export const DEFAULT_SETTINGS: Settings = {
     visionModel: env.AI_VISION_MODEL,
     maxReplyTokens: 1500,
   },
-  app: { latestVersionCode: 0, latestVersionName: '', minVersionCode: 0, apkUrl: null, releaseNotes: '' },
+  app: {
+    latestVersionCode: 0, latestVersionName: '', minVersionCode: 0, apkUrl: null, releaseNotes: '',
+    showOnLogin: true, showOnFeed: true, showOnMenu: true, installTitle: 'Get the Android app', installText: 'Calls, notifications and chats on your phone.',
+  },
 };
 
 let cache: Settings = structuredClone(DEFAULT_SETTINGS);

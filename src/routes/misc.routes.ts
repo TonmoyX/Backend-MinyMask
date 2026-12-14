@@ -204,6 +204,7 @@ callRoutes.get('/config', requireAuth, async (_req, res) => {
 // ── /settings (public, drives the frontend) ──
 export const settingsRoutes = Router();
 settingsRoutes.get('/public', (_req, res) => {
-  res.set('Cache-Control', 'public, max-age=15');
+  // Checked with the server every time (a small 304 when unchanged), so a reload right after an admin change is never stale
+  res.set('Cache-Control', 'no-cache');
   res.json(publicSettings());
 });
