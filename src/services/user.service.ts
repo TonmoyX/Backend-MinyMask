@@ -7,7 +7,7 @@ import { cleanText, contentHash } from '../lib/text.js';
 import type { AuthUser } from '../types/index.js';
 import { getSelf } from './auth.service.js';
 import { getFeed, hydratePosts, POST_COLUMNS } from './feed.service.js';
-import { mediaService } from './media.service.js';
+import { mediaJson, mediaService } from './media.service.js';
 import { POST_SELECT } from './post.service.js';
 import { areFriends, friendService } from './friend.service.js';
 import { followService } from './follow.service.js';
@@ -244,12 +244,15 @@ export const userService = {
     if (sets.length) await query(`UPDATE users SET ${sets.join(', ')} WHERE id = $1`, params);
 
     // Optional: announce the new profile picture / cover photo in the feed
-    const announce = async (kind: 'avatar_update' | 'cover_update', mediaId: string, url: string) => {
+    const announce = async (kind: 'avatar_update' | 'cover_update', mediaId: string) => {
+      // Like any other post's photo: with its size (right box shape before it loads) and the smaller feed copy
+      const m = await one('SELECT id, url, kind, mime, variants FROM media WHERE id = $1', [mediaId]);
+      if (!m) throw notFound('Media');
       const postId = await tx(async (c) => {
         const { rows } = await c.query(
           `INSERT INTO posts (content, media, visibility, author_id, content_hash, post_type)
            VALUES ('', $1, 'identity', $2, $3, $4) RETURNING id`,
-          [JSON.stringify([{ id: mediaId, url, type: 'image' }]), user.id, contentHash(`${kind}:${randomToken(8)}`), kind],
+          [JSON.stringify([mediaJson(m as Parameters<typeof mediaJson>[0])]), user.id, contentHash(`${kind}:${randomToken(8)}`), kind],
         );
         await c.query('UPDATE users SET post_count = post_count + 1 WHERE id = $1', [user.id]);
         return rows[0].id as string;
@@ -257,8 +260,8 @@ export const userService = {
       const full = await one(`${POST_SELECT} WHERE p.id = $1`, [postId]);
       emit.feed('post:new', (await hydratePosts([full]))[0]);
     };
-    if (newAvatarUrl && input.shareAvatarToFeed) await announce('avatar_update', input.avatarMediaId!, newAvatarUrl);
-    if (newCoverUrl && input.shareCoverToFeed) await announce('cover_update', input.coverMediaId!, newCoverUrl);
+    if (newAvatarUrl && input.shareAvatarToFeed) await announce('avatar_update', input.avatarMediaId!);
+    if (newCoverUrl && input.shareCoverToFeed) await announce('cover_update', input.coverMediaId!);
     // Replaced/removed profile or cover photo → delete the old file from storage if nothing else shows it
     if (before && input.avatarMediaId !== undefined) await mediaService.releaseIfUnused(before.avatar_url);
     if (before && input.coverMediaId !== undefined) await mediaService.releaseIfUnused(before.cover_url);
