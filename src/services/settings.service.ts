@@ -4,6 +4,8 @@ import { env } from '../config/env.js';
 import { aiChatEnabled } from '../lib/ai-chat.js';
 import { emit } from '../lib/realtime.js';
 
+const httpsLink = z.string().url().refine((u) => u.startsWith('https://'), 'Use an https:// link');
+
 /** Admin-controlled settings. Every key here can be changed live from the admin panel. */
 export const settingsSchema = z.object({
   site: z.object({
@@ -68,9 +70,10 @@ export const settingsSchema = z.object({
     latestVersionCode: z.number().int().min(0).max(1_000_000), // 0 = no update published
     latestVersionName: z.string().max(20),
     minVersionCode: z.number().int().min(0).max(1_000_000), // below this the app must update (0 = never forced)
-    apkUrl: z.string().url().refine((u) => u.startsWith('https://'), 'Use an https:// link').nullable(),
+    apkUrl: httpsLink.nullable(), // the update inside the app downloads this
     releaseNotes: z.string().max(1000),
-    // "Get the Android app" card on the website (only shown while apkUrl is set)
+    // "Get the Android app" card on the website
+    installUrl: httpsLink.nullable(), // what the card gives new people; null = same as apkUrl (no link at all = no card)
     showOnLogin: z.boolean(), // log-in page
     showOnFeed: z.boolean(), // left of the feed, under the filter
     showOnMenu: z.boolean(), // phone Menu page (profile icon), under the profile card
@@ -135,7 +138,7 @@ export const DEFAULT_SETTINGS: Settings = {
     maxReplyTokens: 1500,
   },
   app: {
-    latestVersionCode: 0, latestVersionName: '', minVersionCode: 0, apkUrl: null, releaseNotes: '',
+    latestVersionCode: 0, latestVersionName: '', minVersionCode: 0, apkUrl: null, releaseNotes: '', installUrl: null,
     showOnLogin: true, showOnFeed: true, showOnMenu: true, installTitle: 'Get the Android app', installText: 'Calls, notifications and chats on your phone.',
   },
 };
