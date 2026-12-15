@@ -15,8 +15,7 @@ import { postService } from '../services/post.service.js';
 import { publicSettings } from '../services/settings.service.js';
 import { userService } from '../services/user.service.js';
 import * as v from '../validators/index.js';
-import { env } from '../config/env.js';
-import { logger } from '../lib/logger.js';
+import { hasRelay, turnServers, type IceServer } from '../lib/turn.js';
 
 // ── /feed ──
 export const feedRoutes = Router();
@@ -157,48 +156,13 @@ mediaRoutes.put('/local-upload', express.raw({ type: () => true, limit: '520mb' 
 
 // ── /calls/config — ICE servers for WebRTC ──
 export const callRoutes = Router();
-type IceServer = { urls: string | string[]; username?: string; credential?: string };
-let cfTurnCache: { servers: IceServer[]; until: number } | null = null;
-
-/**
- * Cloudflare Realtime TURN: exchange the server-side key for short-lived credentials (24 h), cached for 12 h.
- * TURN relays the call when the two devices can't reach each other directly (carrier-grade NAT, mobile data,
- * strict office/home routers) — without it many calls never connect.
- */
-async function cloudflareTurn(): Promise<IceServer[]> {
-  if (!env.CLOUDFLARE_TURN_KEY_ID || !env.CLOUDFLARE_TURN_API_TOKEN) return [];
-  if (cfTurnCache && cfTurnCache.until > Date.now()) return cfTurnCache.servers;
-  try {
-    const r = await fetch(`https://rtc.live.cloudflare.com/v1/turn/keys/${env.CLOUDFLARE_TURN_KEY_ID}/credentials/generate-ice-servers`, {
-      method: 'POST',
-      headers: { authorization: `Bearer ${env.CLOUDFLARE_TURN_API_TOKEN}`, 'content-type': 'application/json' },
-      body: JSON.stringify({ ttl: 86_400 }),
-    });
-    if (!r.ok) throw new Error(`Cloudflare TURN ${r.status}: ${(await r.text()).slice(0, 200)}`);
-    const data = (await r.json()) as { iceServers?: IceServer | IceServer[] };
-    const list = Array.isArray(data.iceServers) ? data.iceServers : data.iceServers ? [data.iceServers] : [];
-    // Browsers block port 53; drop those URLs so ICE doesn't waste time on them
-    const servers = list
-      .map((s) => ({ ...s, urls: (Array.isArray(s.urls) ? s.urls : [s.urls]).filter((u) => !/:53(\?|$)/.test(u)) }))
-      .filter((s) => s.urls.length);
-    cfTurnCache = { servers, until: Date.now() + 12 * 3_600_000 };
-    return servers;
-  } catch (err) {
-    logger.error({ err }, 'Could not get Cloudflare TURN credentials — calls fall back to STUN only');
-    return cfTurnCache?.servers ?? [];
-  }
-}
-
 callRoutes.get('/config', requireAuth, async (_req, res) => {
   const iceServers: IceServer[] = [
     { urls: ['stun:stun.cloudflare.com:3478', 'stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] },
-    ...(await cloudflareTurn()),
+    ...(await turnServers()),
   ];
-  if (env.TURN_URLS) {
-    iceServers.push({ urls: env.TURN_URLS.split(',').map((u) => u.trim()), username: env.TURN_USERNAME, credential: env.TURN_CREDENTIAL });
-  }
   res.set('Cache-Control', 'no-store');
-  res.json({ iceServers, relay: iceServers.some((s) => (Array.isArray(s.urls) ? s.urls : [s.urls]).some((u) => u.startsWith('turn'))) });
+  res.json({ iceServers, relay: hasRelay(iceServers) });
 });
 
 // ── /settings (public, drives the frontend) ──

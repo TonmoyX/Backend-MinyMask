@@ -5,6 +5,7 @@ import path from 'node:path';
 import helmet from 'helmet';
 import { corsOrigins, env, isProd } from './config/env.js';
 import { UPLOAD_DIR } from './lib/storage.js';
+import { hasRelay, turnServers } from './lib/turn.js';
 import { attachUser } from './middleware/auth.middleware.js';
 import { errorHandler, notFoundHandler } from './middleware/error.middleware.js';
 import { globalLimiter } from './middleware/rateLimit.middleware.js';
@@ -94,6 +95,12 @@ export function createApp() {
   app.get('/health/db', async (_req, res) => {
     const db = await pingDb();
     res.set('Cache-Control', 'no-store').status(db.ok ? 200 : 503).json({ ok: db.ok, db: db.ok ? 'ok' : 'down', dbMs: db.ms, time: new Date().toISOString() });
+  });
+
+  // Do calls have a relay? (calls: "relay" | "direct-only"). Says nothing about the keys themselves.
+  app.get('/health/calls', async (_req, res) => {
+    const relay = hasRelay(await turnServers());
+    res.set('Cache-Control', 'no-store').status(relay ? 200 : 503).json({ ok: relay, calls: relay ? 'relay' : 'direct-only', configured: !!(env.CLOUDFLARE_TURN_KEY_ID && env.CLOUDFLARE_TURN_API_TOKEN) || !!env.TURN_URLS });
   });
 
   // Payment provider webhooks: raw body (signature checks), no cookies, no Origin header — must come before express.json
