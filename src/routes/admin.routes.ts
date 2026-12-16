@@ -24,7 +24,7 @@ import { mediaService } from '../services/media.service.js';
 import { adminPurge, moderationService } from '../services/moderation.service.js';
 import { getSettings, updateSettings } from '../services/settings.service.js';
 import { one, query } from '../config/db.js';
-import { aiChatProvider } from '../lib/ai-chat.js';
+import { aiChatProvider, aiPicturesConfigured } from '../lib/ai-chat.js';
 import * as v from '../validators/index.js';
 import { verificationService } from '../services/verification.service.js';
 
@@ -393,9 +393,9 @@ adminRoutes.put('/settings', requirePermission('settings.manage'), validate({ bo
 /** AI assistant usage — counts only. Chat text and pictures are private to each person and never shown here. */
 adminRoutes.get('/ai/stats', requirePermission('settings.manage'), async (_req, res) => {
   const [today, week, chats, provider] = await Promise.all([
-    one<{ requests: number; users: number; capped: number }>(
+    one<{ requests: number; users: number; capped: number; pictures: number }>(
       `SELECT coalesce(sum(count), 0)::int AS requests, count(*)::int AS users,
-              count(*) FILTER (WHERE count >= $1)::int AS capped
+              count(*) FILTER (WHERE count >= $1)::int AS capped, coalesce(sum(images), 0)::int AS pictures
        FROM ai_usage WHERE day = CURRENT_DATE`,
       [getSettings().ai.perDay],
     ),
@@ -410,7 +410,7 @@ adminRoutes.get('/ai/stats', requirePermission('settings.manage'), async (_req, 
     ),
     Promise.resolve(aiChatProvider),
   ]);
-  res.json({ provider, today, last7Days: week.rows, saved: chats });
+  res.json({ provider, pictures: aiPicturesConfigured, today, last7Days: week.rows, saved: chats });
 });
 
 adminRoutes.get('/media', requirePermission('media.view'), validate({ query: v.adminListQuery.extend({ kind: z.enum(['image', 'video']).optional() }) }), async (req, res) => {

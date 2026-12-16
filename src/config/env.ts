@@ -109,6 +109,12 @@ const schema = z.object({
   AI_VISION_MODEL: z.string().default('qwen/qwen3.8-27b'), // reads pictures attached to chat messages
   AI_TRANSCRIBE_MODEL: z.string().default('whisper-large-v3-turbo'), // voice input → text
   AI_TITLE_MODEL: z.string().default('openai/gpt-oss-20b'), // small, fast model that names new chats
+  AI_SEARCH_MODEL: z.string().default('openai/gpt-oss-20b'), // reads the web for the chat; separate model = separate provider limit, so searches can't stop the chat
+  // Pictures the AI makes: Cloudflare Workers AI. The token needs only "Workers AI" permission; the account id can be left
+  // out when it's the same Cloudflare account as R2. Without a token, making pictures is off.
+  CLOUDFLARE_AI_ACCOUNT_ID: z.string().trim().optional(),
+  CLOUDFLARE_AI_API_TOKEN: z.string().trim().optional(),
+  AI_IMAGE_MODEL: z.string().default('@cf/black-forest-labs/flux-2-klein-4b'), // default only — admin → Settings → AI
   AI_CHAT_PER_DAY: z.coerce.number().int().min(0).max(1000).default(20), // default only — admin → Settings → AI // per user, chat + checks together
   // Run the background worker inside the API process (handy in development; use `npm run worker` in production)
   WORKER_IN_PROCESS: z.enum(['true', 'false']).default('false'),

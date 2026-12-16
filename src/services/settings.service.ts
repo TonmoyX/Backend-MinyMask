@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { query } from '../config/db.js';
 import { env } from '../config/env.js';
-import { aiChatEnabled } from '../lib/ai-chat.js';
+import { aiChatEnabled, aiPicturesConfigured } from '../lib/ai-chat.js';
 import { emit } from '../lib/realtime.js';
 
 const httpsLink = z.string().url().refine((u) => u.startsWith('https://'), 'Use an https:// link');
@@ -64,6 +64,10 @@ export const settingsSchema = z.object({
     chatModel: z.string().trim().min(1).max(80),
     visionModel: z.string().trim().min(1).max(80), // used for messages with pictures
     maxReplyTokens: z.number().int().min(200).max(8000),
+    webSearchEnabled: z.boolean(), // look things up on the web when a question needs it
+    imageCreateEnabled: z.boolean(), // make pictures (also needs CLOUDFLARE_AI_API_TOKEN on the server)
+    imagesPerDay: z.number().int().min(0).max(200), // pictures the AI makes per person per day
+    imageModel: z.string().trim().min(1).max(80), // Cloudflare Workers AI model id
   }),
   /** Android app (APK, not on the Play Store): the app compares its own build number with these and offers the update. */
   app: z.object({
@@ -136,6 +140,10 @@ export const DEFAULT_SETTINGS: Settings = {
     chatModel: env.AI_CHAT_MODEL,
     visionModel: env.AI_VISION_MODEL,
     maxReplyTokens: 1500,
+    webSearchEnabled: true,
+    imageCreateEnabled: true,
+    imagesPerDay: 5,
+    imageModel: env.AI_IMAGE_MODEL,
   },
   app: {
     latestVersionCode: 0, latestVersionName: '', minVersionCode: 0, apkUrl: null, releaseNotes: '', installUrl: null,
@@ -179,6 +187,8 @@ export function publicSettings() {
       maxImages: s.ai.maxImagesPerMessage,
       voice: s.ai.voiceEnabled,
       anonCheck: s.ai.anonCheckEnabled,
+      search: s.ai.webSearchEnabled,
+      createImages: aiPicturesConfigured && s.ai.imageCreateEnabled && s.ai.imagesPerDay > 0,
     },
     app: s.app,
   };

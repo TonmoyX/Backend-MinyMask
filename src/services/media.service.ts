@@ -272,6 +272,22 @@ export const mediaService = {
     return mapMedia(rows[0]);
   },
 
+  /** Stores a picture the AI made for someone (private to their chat, deleted with it like attached ones). */
+  async saveAiPicture(userId: string, buf: Buffer): Promise<{ id: string; url: string }> {
+    const mime = sniff(buf);
+    const info = mime ? MIME[mime] : undefined;
+    if (!mime || info?.kind !== 'image') throw new Error('AI_BAD_PICTURE');
+    const d = new Date();
+    const key = `ai/${d.getUTCFullYear()}/${String(d.getUTCMonth() + 1).padStart(2, '0')}/${randomToken(18)}.${info.ext}`;
+    await putObject(key, buf, mime);
+    const row = await one<{ id: string; url: string }>(
+      `INSERT INTO media (owner_id, storage, object_key, url, mime, kind, purpose, size_bytes, status)
+       VALUES ($1,$2,$3,$4,$5,'image','ai',$6,'attached') RETURNING id, url`,
+      [userId, storageDriver, key, publicUrlFor(key), mime, buf.length],
+    );
+    return row!;
+  },
+
   async claimable(ids: string[], userId: string, purpose: 'post' | 'message' | 'story' = 'post') {
     if (ids.length === 0) return [];
     const { rows } = await query(
