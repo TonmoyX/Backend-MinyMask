@@ -1,5 +1,6 @@
 import { one, query } from '../config/db.js';
 import { AppError, forbidden, notFound } from '../lib/errors.js';
+import { messageText } from '../lib/call-record.js';
 import type { AuthUser } from '../types/index.js';
 import { auditService } from './audit.service.js';
 import { identityService } from './identity.service.js';
@@ -162,7 +163,7 @@ export const investigationService = {
     );
     const items = [
       ...live.map((m) => ({
-        id: m.id as string, kind: m.kind as string, content: m.content as string, media: m.media ?? [], replyToId: m.reply_to_id ?? null,
+        id: m.id as string, kind: m.kind as string, content: messageText(m.kind, m.content), media: m.media ?? [], replyToId: m.reply_to_id ?? null,
         sentAt: new Date(m.created_at).toISOString(), editedAt: m.edited_at ? new Date(m.edited_at).toISOString() : null,
         editHistory: m.edit_history as { content: string; editedAt: string }[],
         deleted: null as null | { reason: string; at: string },
@@ -171,7 +172,7 @@ export const investigationService = {
         sender: userShape(m, 's_'),
       })),
       ...gone.map((a) => ({
-        id: a.message_id as string, kind: a.kind as string, content: a.content as string, media: a.media ?? [], replyToId: a.reply_to_id ?? null,
+        id: a.message_id as string, kind: a.kind as string, content: messageText(a.kind, a.content), media: a.media ?? [], replyToId: a.reply_to_id ?? null,
         sentAt: new Date(a.sent_at).toISOString(), editedAt: a.edited_at ? new Date(a.edited_at).toISOString() : null,
         editHistory: a.edit_history as { content: string; editedAt: string }[],
         deleted: { reason: a.reason as string, at: new Date(a.deleted_at).toISOString() },

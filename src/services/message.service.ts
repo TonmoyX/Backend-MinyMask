@@ -9,6 +9,7 @@ import { assertVerifiedEmail } from '../lib/verified.js';
 import { AppError, badRequest, forbidden, notFound } from '../lib/errors.js';
 import { pushToUser } from '../lib/push.js';
 import { emit, forgetMembership, isOnline } from '../lib/realtime.js';
+import { callLabel, messageText, parseCall } from '../lib/call-record.js';
 import { cleanText } from '../lib/text.js';
 import type { AuthUser } from '../types/index.js';
 import { auditService } from './audit.service.js';
@@ -99,7 +100,7 @@ function serializeMessage(m: any, viewerId?: string) {
     id: m.id,
     conversationId: m.conversation_id,
     kind: m.kind as 'text' | 'media' | 'heart' | 'system',
-    content: gone ? '' : m.content,
+    content: gone ? '' : messageText(m.kind, m.content),
     media: gone ? [] : (m.media ?? []),
     unsent: !!m.unsent_at,
     removed: !!m.removed_by_mod,
@@ -113,7 +114,7 @@ function serializeMessage(m: any, viewerId?: string) {
           senderId: replyAnon ? null : m.r_sender_id,
           senderName: replyAnon ? 'Anonymous' : m.r_sender_name,
           kind: m.r_kind,
-          content: m.r_unsent || m.r_removed ? '' : String(m.r_content ?? '').slice(0, 140),
+          content: m.r_unsent || m.r_removed ? '' : messageText(m.r_kind, m.r_content).slice(0, 140),
           hasMedia: (m.r_media_count ?? 0) > 0,
           unsent: !!m.r_unsent || !!m.r_removed,
         }
@@ -128,24 +129,11 @@ function serializeMessage(m: any, viewerId?: string) {
 }
 export type MessageDTO = ReturnType<typeof serializeMessage>;
 
-function parseCall(content: string): { kind: 'audio' | 'video'; status: 'ended' | 'missed' | 'declined' | 'busy'; duration: number; group?: boolean; participants?: number } | null {
-  try {
-    const c = JSON.parse(content);
-    return { kind: c.kind === 'video' ? 'video' : 'audio', status: c.status, duration: Number(c.duration) || 0, group: !!c.group, participants: Number(c.participants) || 0 };
-  } catch {
-    return null;
-  }
-}
-
 function preview(m: { kind: string; content: string; unsent: boolean; removed: boolean; mediaCount: number; mediaType?: string | null }) {
   if (m.unsent) return 'Unsent a message';
   if (m.removed) return 'Message removed';
   if (m.kind === 'heart') return '❤️';
-  if (m.kind === 'call') {
-    const c = parseCall(m.content);
-    const what = c?.kind === 'video' ? 'Video call' : 'Voice call';
-    return c?.status === 'ended' ? `📞 ${what}` : `📞 ${c?.status === 'declined' ? 'Declined' : 'Missed'} ${what.toLowerCase()}`;
-  }
+  if (m.kind === 'call') return callLabel(m.content);
   if (m.kind === 'media' && m.mediaType === 'audio' && !m.content) return '🎤 Voice message';
   if (m.kind === 'media' && !m.content) return m.mediaCount > 1 ? `Sent ${m.mediaCount} attachments` : 'Sent an attachment';
   // A shared post/profile link: show what it is instead of a raw URL (any text before the link is kept)
