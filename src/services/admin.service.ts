@@ -232,7 +232,7 @@ export const adminService = {
     return {
       total: rows[0]?.total ?? 0,
       items: rows.map((r) => ({
-        id: r.id, postId: r.post_id, parentId: r.parent_id, content: r.content, author: r.username,
+        id: r.id, postId: r.post_id, parentId: r.parent_id, content: r.content, author: r.username, anon: r.is_anonymous ? 'comment' : r.as_post_author ? 'post' : null,
         likesCount: r.likes_count, isRemoved: r.is_removed, createdAt: r.created_at,
       })),
     };

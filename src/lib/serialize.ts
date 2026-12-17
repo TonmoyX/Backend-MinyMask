@@ -146,6 +146,7 @@ export function selfUser(row: any, anonAccountAgeHours: number) {
 export function publicComment(row: any, liked = false, mine = false) {
   const removed = row.is_removed;
   const asPostAuthor = !!row.as_post_author; // the anonymous post's author replying anonymously
+  const isAnonymous = !!row.is_anonymous; // anyone commenting anonymously, on any post
   return {
     id: row.id,
     postId: row.post_id,
@@ -153,8 +154,10 @@ export function publicComment(row: any, liked = false, mine = false) {
     content: removed ? '' : row.content,
     isRemoved: !!removed,
     isPostAuthor: asPostAuthor,
+    isAnonymous,
     isMine: !!mine,
-    author: removed || asPostAuthor
+    // NEVER expose who wrote an anonymous comment — enforced here AND by a DB CHECK constraint
+    author: removed || asPostAuthor || isAnonymous
       ? null
       : {
           id: row.author_id,

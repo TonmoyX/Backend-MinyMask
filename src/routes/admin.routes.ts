@@ -178,16 +178,20 @@ adminRoutes.post('/users/:id/revoke-sessions', requirePermission('users.manage')
  * De-anonymisation. Admin + reason + (by default) a fresh TOTP code. The audit entry is
  * written before the decrypt. POST keeps the reason out of URLs/access logs; GET alias kept for spec parity.
  */
-const identityHandler = async (req: any, res: any) => {
+const identityHandler = (kind: 'post' | 'comment') => async (req: any, res: any) => {
   const input = v.identityLookupSchema.parse(req.method === 'GET' ? req.query : req.body);
   if (getSettings().moderation.requireMfaForIdentityLookup) {
     if (!req.user.mfaEnabled) throw forbidden('MFA_REQUIRED', 'Enable two-factor authentication to perform identity lookups');
     if (!(await authService.verifyUserTotp(req.user.id, input.mfaCode))) throw forbidden('INVALID_MFA', 'A valid 6-digit authenticator code is required');
   }
   res.set('Cache-Control', 'no-store');
-  res.json(await identityService.lookupPostAuthor(req.validated.params.postId, req.user, input.reason, hashIp(req.ip)));
+  const p = req.validated.params;
+  res.json(kind === 'post'
+    ? await identityService.lookupPostAuthor(p.postId, req.user, input.reason, hashIp(req.ip))
+    : await identityService.lookupCommentAuthor(p.id, req.user, input.reason, hashIp(req.ip)));
 };
-adminRoutes.post('/identity/:postId', requireRole('admin'), validate({ params: v.postIdParam }), identityHandler);
+adminRoutes.post('/identity/:postId', requireRole('admin'), validate({ params: v.postIdParam }), identityHandler('post'));
+adminRoutes.post('/identity/comment/:id', requireRole('admin'), validate({ params: v.idParam }), identityHandler('comment'));
 
 // ── Investigations (admin only): one case = one user, 2FA + reason, 30 minutes, every view audit-logged ──
 adminRoutes.post(

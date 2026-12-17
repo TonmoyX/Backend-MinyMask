@@ -224,6 +224,8 @@ export const emit = {
   all: (event: string, payload: unknown) => io?.emit(event, payload),
   /** Live alerts for the hidden author of an anonymous post (room membership is in memory only). */
   anonPost: (postId: string, event: string, payload: unknown) => io?.to(`anonpost:${postId}`).emit(event, payload),
+  /** Live alerts for the hidden writer of an anonymous comment (same idea). */
+  anonComment: (commentId: string, event: string, payload: unknown) => io?.to(`anoncomment:${commentId}`).emit(event, payload),
   /**
    * Session ended (ban, role change, revoke, delete): tell the user's tabs, then drop their sockets so
    * nothing keeps the old identity/role — e.g. a demoted moderator staying in the staff room.
@@ -234,13 +236,18 @@ export const emit = {
   },
 };
 
+/** Same, for an anonymous comment they just wrote: they hear about replies without a stored link. */
+export function joinAnonCommentRoom(userId: string, commentId: string) {
+  io?.in(`user:${userId}`).socketsJoin(`anoncomment:${commentId}`);
+}
+
 /** Put a user's open tabs in the room of an anonymous post they just created (ownership already known). */
 export function joinAnonPostRoom(userId: string, postId: string) {
   io?.in(`user:${userId}`).socketsJoin(`anonpost:${postId}`);
 }
 
 /**
- * On connect: find the signed-in user's recent anonymous posts by recomputing HMAC(postId:userId)
+ * On connect: find the signed-in user's recent anonymous posts and comments by recomputing their HMACs
  * and join their rooms. Nothing is written anywhere — it lives only as long as the socket.
  */
 async function joinOwnAnonRooms(socket: Socket, userId: string) {
@@ -249,10 +256,14 @@ async function joinOwnAnonRooms(socket: Socket, userId: string) {
       `SELECT id FROM posts WHERE visibility = 'anonymous' AND deleted_at IS NULL AND created_at > now() - interval '180 days'
         ORDER BY created_at DESC LIMIT 3000`,
     );
-    if (!rows.length) return;
+    const { rows: comments } = await query<{ id: string }>(
+      `SELECT id FROM comments WHERE is_anonymous AND created_at > now() - interval '180 days' ORDER BY created_at DESC LIMIT 3000`,
+    );
+    if (!rows.length && !comments.length) return;
     const { identityService } = await import('../services/identity.service.js'); // lazy: avoids an import cycle
     const mine = await identityService.ownedBy(rows.map((r) => r.id), userId);
     for (const id of mine) socket.join(`anonpost:${id}`);
+    for (const id of await identityService.ownedComments(comments.map((r) => r.id), userId)) socket.join(`anoncomment:${id}`);
   } catch {
     /* live anon alerts are best-effort; the notifications list still shows everything */
   }

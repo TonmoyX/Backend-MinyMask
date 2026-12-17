@@ -99,6 +99,7 @@ export const commentSchema = z.object({
   content: z.string().trim().min(1, 'Comment cannot be empty').max(500),
   parentId: uuid.nullable().optional(),
   asPostAuthor: z.boolean().optional(), // reply as "Anonymous · Author" (anonymous post's author only)
+  anonymous: z.boolean().optional(), // comment as "Anonymous" on any post
 });
 
 export const reportSchema = z.object({

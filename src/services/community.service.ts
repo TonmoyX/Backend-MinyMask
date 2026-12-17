@@ -246,6 +246,12 @@ export async function preparePostInCommunity(communityId: string, user: AuthUser
   return { community: c, pending: !!c.post_approval && m.role === 'member' };
 }
 
+/** Anonymous comments follow the community's anonymous policy, like anonymous posts do. */
+export async function assertAnonCommentAllowed(communityId: string) {
+  const c = await one<{ anon_policy: AnonPolicy }>('SELECT anon_policy FROM communities WHERE id = $1', [communityId]);
+  if (c?.anon_policy === 'off') throw forbidden('ANON_OFF', 'This community does not allow anonymous comments');
+}
+
 /** After a community post is stored: live push to the community room only (never the global feed). */
 export async function announceCommunityPost(communityId: string, post: unknown, pending: boolean) {
   if (pending) emit.community(communityId, 'community:pending', { communityId });

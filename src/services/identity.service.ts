@@ -1,5 +1,5 @@
 // ═══════════════════════════════════════════════════════════════
-// identity.service.ts — THE ONLY module allowed to touch anonymous_post_links.
+// identity.service.ts — THE ONLY module allowed to touch anonymous_post_links and anonymous_comment_links.
 // ═══════════════════════════════════════════════════════════════
 import type { PoolClient } from 'pg';
 import { one, query } from '../config/db.js';
@@ -17,6 +17,7 @@ function keyFor(version: number): string {
 }
 
 const linkHmac = (postId: string, userId: string) => hmacHex(env.IDENTITY_HMAC_KEY, `${postId}:${userId}`);
+const commentHmac = (commentId: string, userId: string) => hmacHex(env.IDENTITY_HMAC_KEY, `comment:${commentId}:${userId}`);
 
 export const identityService = {
   encryptMapping(postId: string, userId: string) {
@@ -48,6 +49,40 @@ export const identityService = {
       [postIds],
     );
     return new Set(rows.filter((r) => safeEqual(r.hmac_key, linkHmac(r.post_id, userId))).map((r) => r.post_id));
+  },
+
+  /** Same as storeLink, for an anonymous comment. Must run in the same transaction as the comment insert. */
+  async storeCommentLink(client: PoolClient, commentId: string, userId: string) {
+    await client.query(
+      `INSERT INTO anonymous_comment_links (comment_id, encrypted_user_id, hmac_key, encryption_version) VALUES ($1,$2,$3,$4)`,
+      [commentId, aesEncrypt(userId, keyFor(CURRENT_KEY_VERSION)), commentHmac(commentId, userId), CURRENT_KEY_VERSION],
+    );
+  },
+
+  /** Which of these anonymous comments did the requesting user write? HMAC only, like ownedBy. */
+  async ownedComments(commentIds: string[], userId: string): Promise<Set<string>> {
+    if (commentIds.length === 0) return new Set();
+    const { rows } = await query<{ comment_id: string; hmac_key: string }>(
+      'SELECT comment_id, hmac_key FROM anonymous_comment_links WHERE comment_id = ANY($1::uuid[])',
+      [commentIds],
+    );
+    return new Set(rows.filter((r) => safeEqual(r.hmac_key, commentHmac(r.comment_id, userId))).map((r) => r.comment_id));
+  },
+
+  /** Every anonymous comment this user wrote — used only to erase them when they delete their own account. */
+  async anonymousCommentIdsOf(userId: string): Promise<string[]> {
+    const out: string[] = [];
+    const BATCH = 5000;
+    let after = '00000000-0000-0000-0000-000000000000';
+    for (;;) {
+      const { rows }: { rows: { comment_id: string; hmac_key: string }[] } = await query(
+        'SELECT comment_id, hmac_key FROM anonymous_comment_links WHERE comment_id > $1 ORDER BY comment_id LIMIT $2',
+        [after, BATCH],
+      );
+      out.push(...rows.filter((r) => safeEqual(r.hmac_key, commentHmac(r.comment_id, userId))).map((r) => r.comment_id));
+      if (rows.length < BATCH) return out;
+      after = rows[rows.length - 1]!.comment_id;
+    }
   },
 
   /**
@@ -82,40 +117,50 @@ export const identityService = {
    * The audit entry is written BEFORE the lookup, so even a failed/aborted lookup is recorded.
    */
   async lookupPostAuthor(postId: string, actor: { id: string; role: string }, reason: string, ip: string | null) {
-    await auditService.log({
-      actorId: actor.id,
-      actorRole: actor.role,
-      action: 'IDENTITY_LOOKUP',
-      targetId: postId,
-      targetType: 'post',
-      metadata: { reason, ipHash: ip },
-    });
+    return { postId, ...(await reveal('post', postId, actor, reason, ip)) };
+  },
 
-    const link = await one<{ post_id: string; encrypted_user_id: string; hmac_key: string; encryption_version: number }>(
-      'SELECT post_id, encrypted_user_id, hmac_key, encryption_version FROM anonymous_post_links WHERE post_id = $1',
-      [postId],
-    );
-    if (!link) throw notFound('Anonymous link');
-
-    const userId = aesDecrypt(link.encrypted_user_id, keyFor(link.encryption_version));
-    if (!safeEqual(link.hmac_key, linkHmac(link.post_id, userId))) {
-      await auditService.log({ actorId: actor.id, actorRole: actor.role, action: 'IDENTITY_TAMPER_DETECTED', targetId: postId, targetType: 'post' });
-      throw new AppError(500, 'TAMPERED', 'Identity link failed integrity check');
-    }
-
-    const user = await one(
-      `SELECT id, username, display_name, email, role, is_banned, abuse_score, created_at FROM users WHERE id = $1`,
-      [userId],
-    );
-    return {
-      postId,
-      integrity: 'verified' as const,
-      user: user
-        ? {
-            id: user.id, username: user.username, displayName: user.display_name, email: user.email,
-            role: user.role, isBanned: user.is_banned, abuseScore: user.abuse_score, createdAt: user.created_at,
-          }
-        : null, // account deleted since posting
-    };
+  /** The same audited lookup for an anonymous comment. */
+  async lookupCommentAuthor(commentId: string, actor: { id: string; role: string }, reason: string, ip: string | null) {
+    return { commentId, ...(await reveal('comment', commentId, actor, reason, ip)) };
   },
 };
+
+async function reveal(kind: 'post' | 'comment', id: string, actor: { id: string; role: string }, reason: string, ip: string | null) {
+  await auditService.log({
+    actorId: actor.id,
+    actorRole: actor.role,
+    action: 'IDENTITY_LOOKUP',
+    targetId: id,
+    targetType: kind,
+    metadata: { reason, ipHash: ip },
+  });
+
+  const link = await one<{ encrypted_user_id: string; hmac_key: string; encryption_version: number }>(
+    kind === 'post'
+      ? 'SELECT encrypted_user_id, hmac_key, encryption_version FROM anonymous_post_links WHERE post_id = $1'
+      : 'SELECT encrypted_user_id, hmac_key, encryption_version FROM anonymous_comment_links WHERE comment_id = $1',
+    [id],
+  );
+  if (!link) throw notFound('Anonymous link');
+
+  const userId = aesDecrypt(link.encrypted_user_id, keyFor(link.encryption_version));
+  if (!safeEqual(link.hmac_key, kind === 'post' ? linkHmac(id, userId) : commentHmac(id, userId))) {
+    await auditService.log({ actorId: actor.id, actorRole: actor.role, action: 'IDENTITY_TAMPER_DETECTED', targetId: id, targetType: kind });
+    throw new AppError(500, 'TAMPERED', 'Identity link failed integrity check');
+  }
+
+  const user = await one(
+    `SELECT id, username, display_name, email, role, is_banned, abuse_score, created_at FROM users WHERE id = $1`,
+    [userId],
+  );
+  return {
+    integrity: 'verified' as const,
+    user: user
+      ? {
+          id: user.id, username: user.username, displayName: user.display_name, email: user.email,
+          role: user.role, isBanned: user.is_banned, abuseScore: user.abuse_score, createdAt: user.created_at,
+        }
+      : null, // account deleted since posting
+  };
+}

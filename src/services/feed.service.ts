@@ -23,7 +23,7 @@ export const POST_COLUMNS = `
   p.*, u.username AS author_username, u.display_name AS author_display_name,
   u.avatar_url AS author_avatar_url, u.is_verified AS author_is_verified, u.role AS author_role`;
 
-export interface PostCommunity { id: string; slug: string; name: string; iconUrl: string | null }
+export interface PostCommunity { id: string; slug: string; name: string; iconUrl: string | null; anonPolicy: 'off' | 'allowed' | 'anon_only' }
 
 /** Paid / subscriber-only state. `locked` = the viewer hasn't paid: content is a short preview and media is withheld. */
 export interface PostAccess { access: 'public' | 'subscribers' | 'paid'; priceMinor: number | null; currency: string | null; locked: boolean; lockedMediaCount: number }
@@ -72,9 +72,9 @@ export async function hydratePosts(rows: any[], viewer?: AuthUser): Promise<Hydr
   // Community name/link for community posts (one batched lookup)
   const communityIds = [...new Set(rows.filter((r) => r.community_id).map((r) => r.community_id as string))];
   const { rows: comms } = communityIds.length
-    ? await query('SELECT id, slug, name, icon_url, visibility FROM communities WHERE id = ANY($1::uuid[])', [communityIds])
+    ? await query('SELECT id, slug, name, icon_url, visibility, anon_policy FROM communities WHERE id = ANY($1::uuid[])', [communityIds])
     : { rows: [] as any[] };
-  const communityById = new Map<string, PostCommunity>(comms.map((c) => [c.id, { id: c.id, slug: c.slug, name: c.name, iconUrl: c.icon_url ?? null }]));
+  const communityById = new Map<string, PostCommunity>(comms.map((c) => [c.id, { id: c.id, slug: c.slug, name: c.name, iconUrl: c.icon_url ?? null, anonPolicy: c.anon_policy }]));
   const nonPublic = new Set(comms.filter((c) => c.visibility !== 'public').map((c) => c.id as string));
 
   // Paid / subscriber-only posts: who is entitled (author, staff who can view posts, buyers, active members)

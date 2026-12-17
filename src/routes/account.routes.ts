@@ -8,6 +8,7 @@ import { requireSuspended } from '../middleware/auth.middleware.js';
 import { authLimiter, reportLimiter } from '../middleware/rateLimit.middleware.js';
 import { auditService } from '../services/audit.service.js';
 import { clearAuthCookies } from '../services/auth.service.js';
+import { commentService } from '../services/comment.service.js';
 import { validate } from '../middleware/validate.middleware.js';
 import { suspensionService } from '../services/suspension.service.js';
 import { isPushToken, removeToken, saveToken } from '../lib/push.js';
@@ -52,6 +53,7 @@ accountRoutes.delete('/', selfOrSuspended, authLimiter, validate({ body: z.objec
   if (u.role === 'admin') throw forbidden('ADMIN_ACCOUNT', 'Admin accounts can’t be deleted here — hand over admin first');
   await tx(async (c) => {
     await auditService.log({ actorId: null, action: 'ACCOUNT_SELF_DELETE', targetId: userId, targetType: 'user', metadata: { username: u.username } }, c);
+    await commentService.eraseAnonymousOf(userId, c);
     await c.query('DELETE FROM users WHERE id = $1', [userId]);
   });
   emit.revoke(userId, { reason: 'deleted' });

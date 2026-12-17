@@ -23,29 +23,34 @@ interface NewAnonNotification {
   type: 'like' | 'comment' | 'reply' | 'share';
   actorId?: string | null; // NULL when the actor was anonymous too
   commentId?: string | null;
+  /** The anonymous comment whose hidden writer is being told (a reply). Without it the alert is for the post's author. */
+  forCommentId?: string | null;
 }
 
 type Item = {
   id: string; type: string; message: string | null; postId: string | null; commentId: string | null; postExcerpt: string | null;
   actor: { id: string; username: string; displayName: string; avatarUrl: string | null } | null;
-  actorAnon: boolean; onAnonymousPost: boolean; read: boolean; createdAt: Date;
+  actorAnon: boolean; onAnonymousPost: boolean; onAnonymousComment: boolean; read: boolean; createdAt: Date;
 };
 
-/** Anonymous-post notifications that belong to `userId` (resolved by HMAC, never by a stored recipient). */
+/** Notifications about anonymous posts and anonymous comments that belong to `userId` (resolved by HMAC, never by a stored recipient). */
 async function ownedAnon(userId: string, where: string, params: unknown[]) {
   const { rows } = await query(
     `SELECT an.*, a.username AS actor_username, a.display_name AS actor_display_name, a.avatar_url AS actor_avatar_url,
             left(p.content, 120) AS post_excerpt
        FROM anon_notifications an
-       JOIN posts p ON p.id = an.post_id AND p.visibility = 'anonymous' AND p.deleted_at IS NULL
+       JOIN posts p ON p.id = an.post_id AND p.deleted_at IS NULL AND (p.visibility = 'anonymous' OR an.for_comment_id IS NOT NULL)
        LEFT JOIN users a ON a.id = an.actor_id
       WHERE an.created_at > now() - ${ANON_WINDOW} ${where}
       ORDER BY an.created_at DESC, an.id DESC LIMIT ${ANON_SCAN}`,
     params,
   );
   if (!rows.length) return [];
-  const mine = await identityService.ownedBy([...new Set(rows.map((r) => r.post_id as string))], userId);
-  return rows.filter((r) => mine.has(r.post_id) && r.actor_id !== userId);
+  // A row is either for the post's hidden author or for one anonymous comment's hidden writer, never both
+  const ids = (key: 'post_id' | 'for_comment_id', of: any[]) => [...new Set(of.map((r) => r[key] as string))];
+  const posts = await identityService.ownedBy(ids('post_id', rows.filter((r) => !r.for_comment_id)), userId);
+  const comments = await identityService.ownedComments(ids('for_comment_id', rows.filter((r) => r.for_comment_id)), userId);
+  return rows.filter((r) => (r.for_comment_id ? comments.has(r.for_comment_id) : posts.has(r.post_id)) && r.actor_id !== userId);
 }
 
 const PUSH_TEXT: Record<NewNotification['type'], string> = {
@@ -99,13 +104,15 @@ export const notificationService = {
   /**
    * Notify the (hidden) author of an anonymous post. Stored against the POST only; pushed live to the
    * author's open tabs via the in-memory `anonpost:<id>` room (joined after an HMAC ownership check).
+   * With `forCommentId` it goes to the hidden writer of that anonymous comment instead, the same way.
    */
   async createAnon(n: NewAnonNotification) {
     const { rows } = await query(
-      `INSERT INTO anon_notifications (post_id, type, actor_id, comment_id) VALUES ($1,$2,$3,$4) RETURNING id`,
-      [n.postId, n.type, n.actorId ?? null, n.commentId ?? null],
+      `INSERT INTO anon_notifications (post_id, type, actor_id, comment_id, for_comment_id) VALUES ($1,$2,$3,$4,$5) RETURNING id`,
+      [n.postId, n.type, n.actorId ?? null, n.commentId ?? null, n.forCommentId ?? null],
     );
-    emit.anonPost(n.postId, 'notification', { id: rows[0].id, type: n.type });
+    if (n.forCommentId) emit.anonComment(n.forCommentId, 'notification', { id: rows[0].id, type: n.type });
+    else emit.anonPost(n.postId, 'notification', { id: rows[0].id, type: n.type });
   },
 
   async removeAnonLike(postId: string, actorId: string) {
@@ -130,7 +137,7 @@ export const notificationService = {
     );
     const anon = await ownedAnon(userId, c ? 'AND (an.created_at, an.id) < ($1, $2)' : '', c ? [c.ts, c.id] : []);
 
-    const map = (r: any, onAnonymousPost: boolean): Item => ({
+    const map = (r: any, hidden: boolean): Item => ({
       id: r.id,
       type: r.type,
       message: r.message ?? null,
@@ -138,8 +145,9 @@ export const notificationService = {
       commentId: r.comment_id,
       postExcerpt: r.post_excerpt,
       actor: r.actor_id ? { id: r.actor_id, username: r.actor_username, displayName: r.actor_display_name, avatarUrl: r.actor_avatar_url } : null,
-      actorAnon: !!r.actor_anon || (onAnonymousPost && !r.actor_id),
-      onAnonymousPost,
+      actorAnon: !!r.actor_anon || (hidden && !r.actor_id),
+      onAnonymousPost: hidden && !r.for_comment_id,
+      onAnonymousComment: hidden && !!r.for_comment_id,
       read: !!r.read_at,
       createdAt: r.created_at,
     });

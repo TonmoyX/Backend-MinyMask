@@ -78,15 +78,16 @@ function assertCanPost(user: AuthUser, mode: Visibility) {
   if (s.features.requireEmailVerification && !user.emailVerified) {
     throw forbidden('EMAIL_NOT_VERIFIED', 'Verify your email before posting');
   }
-  if (mode === 'anonymous') {
-    if (!s.features.anonymousPostingEnabled) throw forbidden('ANON_DISABLED', 'Anonymous posting is currently disabled');
-    const ageHours = (Date.now() - new Date(user.createdAt).getTime()) / 3_600_000;
-    if (ageHours < s.limits.anonAccountAgeHours) {
-      throw forbidden(
-        'ACCOUNT_TOO_NEW',
-        `Anonymous posting unlocks ${s.limits.anonAccountAgeHours}h after sign-up (anti-abuse).`,
-        );
-    }
+  if (mode === 'anonymous') assertCanBeAnonymous(user);
+}
+
+/** The admin switch and the account-age gate, shared by anonymous posts and anonymous comments. */
+export function assertCanBeAnonymous(user: AuthUser, what = 'Anonymous posting') {
+  const s = getSettings();
+  if (!s.features.anonymousPostingEnabled) throw forbidden('ANON_DISABLED', `${what} is currently disabled`);
+  const ageHours = (Date.now() - new Date(user.createdAt).getTime()) / 3_600_000;
+  if (ageHours < s.limits.anonAccountAgeHours) {
+    throw forbidden('ACCOUNT_TOO_NEW', `${what} unlocks ${s.limits.anonAccountAgeHours}h after sign-up (anti-abuse).`);
   }
 }
 
