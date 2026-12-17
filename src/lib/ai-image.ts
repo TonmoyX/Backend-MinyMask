@@ -5,6 +5,7 @@
 //    real-person pictures; the provider's own filter comes on top.
 // ═══════════════════════════════════════════════════════════════
 import { env } from '../config/env.js';
+import { recordAiUse } from './ai-limits.js';
 import { AI_MAINTENANCE, restModel, type PictureShape } from './ai-chat.js';
 import { logger } from './logger.js';
 
@@ -47,6 +48,7 @@ export async function createPicture(prompt: string, shape: PictureShape, model: 
     restModel(model, 503, null);
     throw new Error(AI_MAINTENANCE);
   }
+  recordAiUse(model, res, true);
   if (!res.ok) {
     const detail = await res.text().catch(() => '');
     if (/nsfw|flagged|safety/i.test(detail)) throw new Error(AI_PICTURE_BLOCKED);

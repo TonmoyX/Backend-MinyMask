@@ -9,7 +9,7 @@
 //  • Waiting happens in memory, like presence: a server restart just means no AI reply for those messages.
 // ═══════════════════════════════════════════════════════════════
 import { one, query } from '../config/db.js';
-import { aiChatEnabled, awayModels, awayReply, type AwayTurn } from '../lib/ai-chat.js';
+import { aiChatEnabled, awayPausedFor, awayReply, type AwayTurn } from '../lib/ai-chat.js';
 import { logger } from '../lib/logger.js';
 import { isUsingApp } from '../lib/realtime.js';
 import { messageService } from './message.service.js';
@@ -118,7 +118,7 @@ async function fire(conversationId: string, ownerId: string, since: number, fail
     if (isUsingApp(ownerId)) return again();
     const rows = await unanswered(conversationId, ownerId);
     if (!rows) return;
-    if (!awayModels(model).length || running >= MAX_AT_ONCE) return again();
+    if (awayPausedFor(model) > 0 || running >= MAX_AT_ONCE) return again();
     running++;
     counted = true;
     const turns: AwayTurn[] = rows.map((r) => ({ from: r.sender_id !== ownerId ? 'them' : r.is_auto_reply ? 'me_ai' : 'me', text: asText(r) }));

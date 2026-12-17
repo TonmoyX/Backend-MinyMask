@@ -1,6 +1,6 @@
 // ═══════════════════════════════════════════════════════════════
 // AI assistant: chat + "anonymity check" before an anonymous post.
-//  • Provider: Groq (free tier, OpenAI-style chat completions). Without GROQ_API_KEY the assistant is off in
+//  • Provider: Groq (free tier, OpenAI-style chat completions), with Gemma on Cloudflare as second model. Without GROQ_API_KEY the assistant is off in
 //    production; in development a clearly-labelled demo reply stands in so the screens can be tried.
 //  • Tools: the chat model can ask for a web search (Groq's built-in browser search, on its own model so its limit is
 //    separate) or a picture (Cloudflare Workers AI, see ai-image.ts). The server runs them — one per reply.
@@ -9,6 +9,7 @@
 //    to their owner, and anonymity-check drafts are never stored.
 // ═══════════════════════════════════════════════════════════════
 import { env, isProd } from '../config/env.js';
+import { recordAiNeurons, recordAiUse } from './ai-limits.js';
 import { logger } from './logger.js';
 
 const GROQ_URL = 'https://api.groq.com/openai/v1/chat/completions';
@@ -86,6 +87,7 @@ async function groqFetch(url: string, model: string, init: RequestInit) {
     restModel(model, 503, null);
     throw new Error(AI_MAINTENANCE);
   }
+  recordAiUse(model, res);
   if (!res.ok) {
     const detail = await res.text().catch(() => '');
     logger.warn({ status: res.status, model, detail: detail.slice(0, 300) }, 'AI request failed');
@@ -117,9 +119,32 @@ async function groq(body: Record<string, unknown>, signal?: AbortSignal) {
   });
 }
 
-/** The reasoning switches differ per model family (gpt-oss vs. Qwen); the thinking itself is never shown. */
+/** The reasoning switches differ per model family; the thinking itself is never shown. */
 const reasoningOff = (model: string) =>
-  model.startsWith('openai/gpt-oss') ? { reasoning_effort: 'low', include_reasoning: false } : model.startsWith('qwen/') ? { reasoning_format: 'hidden' } : {};
+  model.startsWith('openai/gpt-oss') ? { reasoning_effort: 'low', include_reasoning: false }
+    : model.startsWith('qwen/') ? { reasoning_format: 'hidden' }
+    : model.includes('/gemma-') ? { chat_template_kwargs: { enable_thinking: false } } : {};
+
+// ── The assistant (AI chat, anonymity check, picture requests) has two models: the admin's chat model on Groq, and
+//    Gemma on Cloudflare, which takes over while the first one is used up or down. ──
+const assistantModels = (chatModel: string) => [...new Set([chatModel, ...(aiPicturesConfigured ? [env.AI_GEMMA_MODEL] : [])])];
+/** Milliseconds until the assistant can answer again: 0 while either model is ready. */
+export const assistantPausedFor = (chatModel: string) => Math.min(...assistantModels(chatModel).map(aiPausedFor));
+
+/** Sends a request to the first of the two models that takes it. */
+async function askAssistant(chatModel: string, body: Record<string, unknown>, signal?: AbortSignal) {
+  let failed: unknown = new Error(AI_MAINTENANCE);
+  for (const model of assistantModels(chatModel)) {
+    if (aiPausedFor(model) > 0) continue;
+    try {
+      return { model, res: await groq({ model, ...reasoningOff(model), ...body }, signal) };
+    } catch (err) {
+      if (signal?.aborted) throw err;
+      failed = err;
+    }
+  }
+  throw failed;
+}
 
 // ── Tools the chat model may ask for. It only asks; the server decides and does the work. ──
 export type ToolName = 'search_web' | 'create_image';
@@ -162,11 +187,8 @@ export async function* chatEvents(
     }
     return;
   }
-  const model = opts.model ?? env.AI_CHAT_MODEL;
-  const res = await groq({
-    model,
+  const { model, res } = await askAssistant(opts.model ?? env.AI_CHAT_MODEL, {
     stream: true,
-    ...reasoningOff(model),
     max_completion_tokens: opts.maxTokens ?? 1500,
     ...(opts.tools?.length
       ? {
@@ -183,7 +205,8 @@ export async function* chatEvents(
       : {}),
     messages: [{ role: 'system', content: [CHAT_SYSTEM, `Today's date is ${today()} (Bangladesh).`, opts.notes, scriptNote(history)].filter(Boolean).join('\n\n') }, ...history],
   }, signal);
-  let call: { name: string; args: string } | null = null;
+  let call: { name: string; args: string; index: number } | null = null;
+  let neurons = 0;
   const finish = (): ToolCall | null => {
     if (!call || !opts.tools?.includes(call.name as ToolName)) return null;
     const tool = call.name as ToolName;
@@ -197,36 +220,43 @@ export async function* chatEvents(
   const reader = res.body!.getReader();
   const decoder = new TextDecoder();
   let buf = '';
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buf += decoder.decode(value, { stream: true });
-    let nl: number;
-    while ((nl = buf.indexOf('\n')) >= 0) {
-      const line = buf.slice(0, nl).trim();
-      buf = buf.slice(nl + 1);
-      if (!line.startsWith('data:')) continue;
-      const data = line.slice(5).trim();
-      if (data === '[DONE]') {
-        const asked = finish();
-        if (asked) yield asked;
-        return;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buf += decoder.decode(value, { stream: true });
+      let nl: number;
+      while ((nl = buf.indexOf('\n')) >= 0) {
+        const line = buf.slice(0, nl).trim();
+        buf = buf.slice(nl + 1);
+        if (!line.startsWith('data:')) continue;
+        const data = line.slice(5).trim();
+        if (data === '[DONE]') {
+          const asked = finish();
+          if (asked) yield asked;
+          return;
+        }
+        let json: any;
+        try { json = JSON.parse(data); } catch { continue; /* partial or keep-alive line */ }
+        if (json?.error) {
+          logger.warn({ model, detail: String(json.error.message ?? '').slice(0, 300) }, 'AI stream failed');
+          throw new Error('AI_FAILED');
+        }
+        // Cloudflare: every piece says what it cost; the last one (the prompt counted again) gives the total
+        const cost = json?.usage;
+        if (cost?.neurons) neurons = neurons && cost.prompt_tokens > 0 ? Number(cost.neurons) : neurons + Number(cost.neurons);
+        const delta = json?.choices?.[0]?.delta;
+        const fn = delta?.tool_calls?.[0];
+        if (fn?.function && (!call || (fn.index ?? 0) === call.index)) { // one tool per reply: the first one asked for (Gemma counts from 1)
+          call ??= { name: '', args: '', index: fn.index ?? 0 };
+          call.name += fn.function.name ?? '';
+          call.args += fn.function.arguments ?? '';
+        }
+        if (typeof delta?.content === 'string' && delta.content) yield delta.content;
       }
-      let json: any;
-      try { json = JSON.parse(data); } catch { continue; /* partial or keep-alive line */ }
-      if (json?.error) {
-        logger.warn({ model, detail: String(json.error.message ?? '').slice(0, 300) }, 'Groq stream failed');
-        throw new Error('AI_FAILED');
-      }
-      const delta = json?.choices?.[0]?.delta;
-      const fn = delta?.tool_calls?.[0];
-      if (fn?.function && (fn.index ?? 0) === 0) { // one tool per reply: the first one asked for
-        call ??= { name: '', args: '' };
-        call.name += fn.function.name ?? '';
-        call.args += fn.function.arguments ?? '';
-      }
-      if (typeof delta?.content === 'string' && delta.content) yield delta.content;
     }
+  } finally {
+    recordAiNeurons(model, neurons); // also when the person stopped it halfway
   }
   const asked = finish();
   if (asked) yield asked;
@@ -311,9 +341,7 @@ const PLAN_SCHEMA = {
 
 /** Turns the conversation into a picture description — or a refusal. Any failure here means no picture is made. */
 export async function planPicture(conversation: string, model: string, signal?: AbortSignal): Promise<PicturePlan> {
-  const res = await groq({
-    model,
-    ...reasoningOff(model),
+  const { res } = await askAssistant(model, {
     max_completion_tokens: 1000,
     response_format: { type: 'json_schema', json_schema: { name: 'picture_plan', strict: true, schema: PLAN_SCHEMA } },
     messages: [
@@ -403,26 +431,26 @@ function repeats(text: string, turns: AwayTurn[]) {
 }
 
 /**
- * Models that can write it now, best first: one that writes natural Banglish, then the assistant's own chat model.
- * Smaller ones are left out on purpose: they answered "where should I send it?" to a request for money.
+ * The one model that answers in people's chats: Gemma, which writes natural Banglish. The small models aren't used as
+ * a stand-in on purpose: they answered "where should I send it?" to a request for money. (Without Cloudflare on the
+ * server the chat model does it.)
  */
-export const awayModels = (chatModel: string) =>
-  [aiPicturesConfigured ? env.AI_AWAY_MODEL : '', chatModel].filter((m, i, all) => m && all.indexOf(m) === i && aiPausedFor(m) === 0);
+const awayModel = (chatModel: string) => (aiPicturesConfigured ? env.AI_GEMMA_MODEL : chatModel);
+export const awayPausedFor = (chatModel: string) => aiPausedFor(awayModel(chatModel));
 
-/** The reply for someone who is away, or null when there is nothing to answer. Throws when no model gave a usable one. */
+/** The reply for someone who is away, or null when there is nothing to answer or nothing good came out. */
 export async function awayReply(turns: AwayTurn[], chatModel: string, signal?: AbortSignal): Promise<string | null> {
-  let failed: unknown = new Error(AI_MAINTENANCE);
-  for (const model of awayModels(chatModel)) {
+  for (let again = true; ; again = false) {
     try {
-      const limit = AbortSignal.timeout(20_000); // a slow model leaves time for the next one
-      return await awayReplyWith(turns, model, signal ? AbortSignal.any([signal, limit]) : limit);
+      const limit = AbortSignal.timeout(20_000);
+      return await awayReplyWith(turns, awayModel(chatModel), signal ? AbortSignal.any([signal, limit]) : limit);
     } catch (err) {
-      if (signal?.aborted) throw err;
-      failed = err;
+      if (signal?.aborted || (err as Error).message === AI_MAINTENANCE) throw err;
+      if (again) continue; // an odd or unfinished answer: the next one is usually fine
+      if ((err as Error).message === 'AI_UNUSABLE') return null; // better silent than odd, unsafe or the same again
+      throw err;
     }
   }
-  if ((failed as Error).message === 'AI_UNUSABLE') return null; // better silent than odd, unsafe or the same again
-  throw failed;
 }
 
 async function awayReplyWith(turns: AwayTurn[], model: string, signal?: AbortSignal): Promise<string | null> {
@@ -434,8 +462,7 @@ async function awayReplyWith(turns: AwayTurn[], model: string, signal?: AbortSig
   const res = await groq({
     model,
     ...reasoningOff(model),
-    // It speaks for someone: worth a little thought. Qwen's hidden thinking breaks the JSON now and then; the fields above lead it anyway.
-    ...(model.startsWith('openai/gpt-oss') ? { reasoning_effort: 'medium' } : model.startsWith('qwen/') ? { reasoning_effort: 'none' } : model.includes('/gemma-') ? { chat_template_kwargs: { enable_thinking: false } } : {}),
+    ...(model.startsWith('openai/gpt-oss') && { reasoning_effort: 'medium' }), // it speaks for someone: worth a little thought
     max_completion_tokens: 1500,
     temperature: 0.8,
     response_format: { type: 'json_schema', json_schema: { name: 'away_reply', strict: true, schema: AWAY_SCHEMA } },
@@ -514,6 +541,7 @@ export async function chatTitle(firstMessage: string): Promise<string> {
       }),
       signal: AbortSignal.timeout(8000),
     });
+    recordAiUse(env.AI_TITLE_MODEL, res);
     if (!res.ok) return fallback;
     const title = String((await res.json())?.choices?.[0]?.message?.content ?? '').replace(/^["'“”\s]+|["'“”.\s]+$/g, '').replace(/\s+/g, ' ');
     return title ? title.slice(0, 80) : fallback;
@@ -533,9 +561,7 @@ export async function anonymityCheck(text: string, model: string = env.AI_CHAT_M
       suggestion: found.reduce((t, q) => t.replace(q, '…'), text),
     };
   }
-  const res = await groq({
-    model,
-    ...reasoningOff(model),
+  const { res } = await askAssistant(model, {
     max_completion_tokens: 1500,
     response_format: { type: 'json_schema', json_schema: { name: 'anonymity_check', strict: true, schema: CHECK_SCHEMA } },
     messages: [

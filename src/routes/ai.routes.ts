@@ -2,7 +2,7 @@ import express, { Router, type Response } from 'express';
 import { z } from 'zod';
 import { one, query } from '../config/db.js';
 import {
-  AI_MAINTENANCE, aiChatEnabled, aiChatProvider, aiPausedFor, aiPicturesConfigured, anonymityCheck, chatEvents, chatStream, chatTitle, describeImage, planPicture, searchWeb, transcribe,
+  AI_MAINTENANCE, aiChatEnabled, aiChatProvider, aiPausedFor, aiPicturesConfigured, anonymityCheck, assistantPausedFor, chatEvents, chatStream, chatTitle, describeImage, planPicture, searchWeb, transcribe,
   type ChatTurn, type ModelTurn, type ReplyLanguage, type Source, type ToolCall, type ToolName,
 } from '../lib/ai-chat.js';
 import { AI_PICTURE_BLOCKED, createPicture } from '../lib/ai-image.js';
@@ -25,8 +25,6 @@ const unavailable = () => new AppError(503, 'AI_UNAVAILABLE', 'The AI assistant 
 // Provider limit reached or provider down → a calm, professional notice instead of an error
 const MAINTENANCE_TEXT = 'MinyMask AI is under maintenance right now. Please check back in a little while.';
 const maintenance = () => new AppError(503, AI_MAINTENANCE, MAINTENANCE_TEXT);
-/** The model this tool runs on — when it's resting, the tool shows as under maintenance. */
-const modelOf = (tool?: 'images' | 'voice' | 'anonCheck') => (tool === 'voice' ? env.AI_TRANSCRIBE_MODEL : cfg().chatModel);
 /** The assistant (and each tool) is on only with a provider key AND the admin switches on. */
 function requireOn(tool?: 'images' | 'voice' | 'anonCheck') {
   const c = cfg();
@@ -34,7 +32,7 @@ function requireOn(tool?: 'images' | 'voice' | 'anonCheck') {
   if (tool === 'images' && !c.imagesEnabled) throw new AppError(403, 'AI_IMAGES_OFF', 'Pictures are turned off for the AI right now');
   if (tool === 'voice' && !c.voiceEnabled) throw new AppError(403, 'AI_VOICE_OFF', 'Voice input is turned off right now');
   if (tool === 'anonCheck' && !c.anonCheckEnabled) throw new AppError(403, 'AI_CHECK_OFF', 'The anonymity check is turned off right now');
-  if (aiPausedFor(modelOf(tool)) > 0 || (tool === 'images' && aiPausedFor(c.visionModel) > 0)) throw maintenance();
+  if ((tool === 'voice' ? aiPausedFor(env.AI_TRANSCRIBE_MODEL) : assistantPausedFor(c.chatModel)) > 0 || (tool === 'images' && aiPausedFor(c.visionModel) > 0)) throw maintenance();
 }
 
 /** Uses one of today's AI requests. Returns how many are left, or null when the daily limit is reached. */
@@ -106,8 +104,8 @@ aiRoutes.get('/status', requireAuth, async (req, res) => {
     picturesPerDay: c.imagesPerDay,
     picturesLeft: Math.max(0, c.imagesPerDay - (row?.images ?? 0)),
     // provider limit/outage: clients show "under maintenance" and check again after this many seconds
-    maintenance: on && aiPausedFor(c.chatModel) > 0,
-    retryIn: Math.ceil(aiPausedFor(c.chatModel) / 1000),
+    maintenance: on && assistantPausedFor(c.chatModel) > 0,
+    retryIn: Math.ceil(assistantPausedFor(c.chatModel) / 1000),
   });
 });
 

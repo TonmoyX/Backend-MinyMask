@@ -114,7 +114,7 @@ const schema = z.object({
   // out when it's the same Cloudflare account as R2. Without a token, making pictures is off.
   CLOUDFLARE_AI_ACCOUNT_ID: z.string().trim().optional(),
   CLOUDFLARE_AI_API_TOKEN: z.string().trim().optional(),
-  AI_AWAY_MODEL: z.string().default('@cf/google/gemma-4-26b-a4b-it'), // "AI reply when away": writes the most natural Banglish; about 300 replies a day on Cloudflare's free plan (shared with pictures)
+  AI_GEMMA_MODEL: z.string().default('@cf/google/gemma-4-26b-a4b-it'), // on Cloudflare: writes "AI reply when away" (most natural Banglish) and takes over the assistant when the Groq model is used up. About 500 replies a day on the free plan, shared with pictures
   AI_IMAGE_MODEL: z.string().default('@cf/black-forest-labs/flux-2-klein-4b'), // default only — admin → Settings → AI
   AI_CHAT_PER_DAY: z.coerce.number().int().min(0).max(1000).default(20), // default only — admin → Settings → AI // per user, chat + checks together
   // Run the background worker inside the API process (handy in development; use `npm run worker` in production)
