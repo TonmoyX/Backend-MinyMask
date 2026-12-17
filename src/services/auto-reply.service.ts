@@ -2,7 +2,7 @@
 // "AI reply when I'm away" — opt-in, 1:1 chats only.
 //  • Someone writes to a person who turned it on. If that person isn't using the app and hasn't read or answered after
 //    a short wait, the AI writes one reply in their name. The message is marked is_auto_reply and every client shows
-//    "AI reply" on it.
+//    a small ✨ ("AI reply") on it.
 //  • The AI sees only this chat's recent messages (never other chats, names or ids) and only what the owner can see.
 //  • It never answers another AI reply, message requests, groups or blocked people, and stops after a few replies in a
 //    row until the owner writes again.
@@ -122,7 +122,7 @@ async function fire(conversationId: string, ownerId: string, since: number, fail
     running++;
     counted = true;
     const turns: AwayTurn[] = rows.map((r) => ({ from: r.sender_id !== ownerId ? 'them' : r.is_auto_reply ? 'me_ai' : 'me', text: asText(r) }));
-    const text = await awayReply(turns, model, AbortSignal.timeout(30_000));
+    const text = await awayReply(turns, model, AbortSignal.timeout(45_000));
     if (!text) return; // nothing to answer ("ok", "good night"), or nothing safe to say
     // The owner may have come back, or more may have arrived, while the AI was writing
     const now = await unanswered(conversationId, ownerId);

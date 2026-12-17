@@ -183,7 +183,7 @@ async function pushMessage(row: any, userIds: string[]) {
       if (r.muted) continue;
       void pushToUser(r.user_id, {
         title: r.is_group ? (r.title ?? 'Group chat') : sender,
-        body: (r.is_group ? `${sender}: ` : row.is_auto_reply ? 'AI reply: ' : '') + (text.length > 140 ? `${text.slice(0, 140)}…` : text),
+        body: (r.is_group ? `${sender}: ` : row.is_auto_reply ? '✨ ' : '') + (text.length > 140 ? `${text.slice(0, 140)}…` : text),
         data: { type: 'message', conversationId: row.conversation_id },
         channelId: 'default',
       });
