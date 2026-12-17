@@ -26,6 +26,17 @@ export function isOnline(userId: string) {
   return (connections.get(userId) ?? 0) > 0;
 }
 
+/**
+ * Is this person looking at the app or website right now? Being connected isn't enough: the phone app stays connected
+ * in the background to ring for calls. Clients report it ('app:active'); one that never did counts as in use.
+ */
+export function isUsingApp(userId: string) {
+  for (const id of io?.sockets.adapter.rooms.get(`user:${userId}`) ?? []) {
+    if (io!.sockets.sockets.get(id)?.data.active !== false) return true;
+  }
+  return false;
+}
+
 /** Users who share a conversation with `userId` (they're the only ones who see presence). */
 async function chatPartners(userId: string): Promise<string[]> {
   const { rows } = await query<{ user_id: string }>(
@@ -137,6 +148,9 @@ export function initRealtime(server: HttpServer) {
     socket.on('post:unwatch', (postId: unknown) => {
       if (typeof postId === 'string') socket.leave(`post:${postId}`);
     });
+
+    // On screen and in use, or in the background / idle (see isUsingApp). Never shown to anyone.
+    socket.on('app:active', (active: unknown) => { socket.data.active = active === true; });
 
     // Typing indicator — relayed only to other participants of that conversation
     socket.on('dm:typing', async (p: unknown) => {

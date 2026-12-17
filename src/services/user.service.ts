@@ -202,7 +202,7 @@ export const userService = {
     user: AuthUser,
     input: {
       displayName?: string; bio?: string; avatarMediaId?: string | null; coverMediaId?: string | null;
-      showActivity?: boolean; readReceipts?: boolean; messagePrivacy?: 'everyone' | 'friends'; profileLocked?: boolean; shareAvatarToFeed?: boolean; shareCoverToFeed?: boolean; followingVisibility?: 'public' | 'friends' | 'only_me'; birthdayDisplay?: 'hidden' | 'day_month' | 'full'; work?: string; education?: string; location?: string; hobbies?: string[]; friendsVisibility?: 'public' | 'friends' | 'only_me';
+      showActivity?: boolean; readReceipts?: boolean; messagePrivacy?: 'everyone' | 'friends'; aiAutoReply?: boolean; profileLocked?: boolean; shareAvatarToFeed?: boolean; shareCoverToFeed?: boolean; followingVisibility?: 'public' | 'friends' | 'only_me'; birthdayDisplay?: 'hidden' | 'day_month' | 'full'; work?: string; education?: string; location?: string; hobbies?: string[]; friendsVisibility?: 'public' | 'friends' | 'only_me';
     },
   ) {
     const sets: string[] = [];
@@ -233,6 +233,7 @@ export const userService = {
     if (input.showActivity !== undefined) set('show_activity', input.showActivity);
     if (input.readReceipts !== undefined) set('read_receipts', input.readReceipts);
     if (input.messagePrivacy !== undefined) set('message_privacy', input.messagePrivacy);
+    if (input.aiAutoReply !== undefined) set('ai_auto_reply', input.aiAutoReply);
     if (input.followingVisibility !== undefined) set('following_visibility', input.followingVisibility);
     if (input.birthdayDisplay !== undefined) set('birthday_display', input.birthdayDisplay);
     if (input.profileLocked !== undefined) set('profile_locked', input.profileLocked);

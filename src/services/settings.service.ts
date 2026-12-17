@@ -68,6 +68,9 @@ export const settingsSchema = z.object({
     imageCreateEnabled: z.boolean(), // make pictures (also needs CLOUDFLARE_AI_API_TOKEN on the server)
     imagesPerDay: z.number().int().min(0).max(200), // pictures the AI makes per person per day
     imageModel: z.string().trim().min(1).max(80), // Cloudflare Workers AI model id
+    autoReplyEnabled: z.boolean(), // people may let the AI answer their 1:1 chats while they're away (each person opts in)
+    autoReplyWaitSeconds: z.number().int().min(10).max(1800), // how long the person gets to answer first
+    autoRepliesPerDay: z.number().int().min(0).max(500), // AI replies per person per day, over all their chats
   }),
   /** Android app (APK, not on the Play Store): the app compares its own build number with these and offers the update. */
   app: z.object({
@@ -144,6 +147,9 @@ export const DEFAULT_SETTINGS: Settings = {
     imageCreateEnabled: true,
     imagesPerDay: 5,
     imageModel: env.AI_IMAGE_MODEL,
+    autoReplyEnabled: true,
+    autoReplyWaitSeconds: 60,
+    autoRepliesPerDay: 30,
   },
   app: {
     latestVersionCode: 0, latestVersionName: '', minVersionCode: 0, apkUrl: null, releaseNotes: '', installUrl: null,
@@ -188,6 +194,7 @@ export function publicSettings() {
       voice: s.ai.voiceEnabled,
       anonCheck: s.ai.anonCheckEnabled,
       search: s.ai.webSearchEnabled,
+      autoReply: aiChatEnabled && s.ai.enabled && s.ai.autoReplyEnabled && s.ai.autoRepliesPerDay > 0,
       createImages: aiPicturesConfigured && s.ai.imageCreateEnabled && s.ai.imagesPerDay > 0,
     },
     app: s.app,

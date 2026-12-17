@@ -13,6 +13,7 @@ import { callLabel, messageText, parseCall } from '../lib/call-record.js';
 import { cleanText } from '../lib/text.js';
 import type { AuthUser } from '../types/index.js';
 import { auditService } from './audit.service.js';
+import { afterPersonalMessage } from './auto-reply.service.js';
 import { deleteMediaFiles, mediaJson, mediaService } from './media.service.js';
 import { areFriends, friendService } from './friend.service.js';
 import { getSettings } from './settings.service.js';
@@ -55,7 +56,7 @@ async function archiveMessages(c: PoolClient, where: { messageId: string } | { c
   const byMsg = 'messageId' in where;
   await c.query(
     `INSERT INTO message_archive (message_id, conversation_id, conversation_title, is_group, participant_ids, sender_id, kind, content, media,
-                                  reply_to_id, edit_history, files, sent_at, edited_at, reason, deleted_by, is_anonymous)
+                                  reply_to_id, edit_history, files, sent_at, edited_at, reason, deleted_by, is_anonymous, is_auto_reply)
      SELECT m.id, m.conversation_id, cv.title, cv.is_group,
             COALESCE((SELECT array_agg(p.user_id) FROM conversation_participants p WHERE p.conversation_id = m.conversation_id), '{}'),
             m.sender_id, m.kind, m.content, m.media, m.reply_to_id,
@@ -63,7 +64,7 @@ async function archiveMessages(c: PoolClient, where: { messageId: string } | { c
                         FROM message_edits e WHERE e.message_id = m.id), '[]'::jsonb),
             COALESCE((SELECT jsonb_agg(jsonb_build_object('mediaId', md.id, 'objectKey', md.object_key, 'storage', md.storage))
                         FROM media md WHERE md.message_id = m.id), '[]'::jsonb),
-            m.created_at, m.edited_at, $2, $3, m.is_anonymous
+            m.created_at, m.edited_at, $2, $3, m.is_anonymous, m.is_auto_reply
        FROM messages m JOIN conversations cv ON cv.id = m.conversation_id
       WHERE ${byMsg ? 'm.id = $1' : 'm.conversation_id = $1'} AND m.kind <> 'system'`,
     [byMsg ? where.messageId : where.conversationId, reason, deletedBy],
@@ -105,6 +106,8 @@ function serializeMessage(m: any, viewerId?: string) {
     unsent: !!m.unsent_at,
     removed: !!m.removed_by_mod,
     anonymous: anon,
+    /** Written by the AI for a sender who was away (they turned this on). Clients must show it. */
+    autoReply: !!m.is_auto_reply,
     sender: m.sender_id && showSender
       ? { id: m.sender_id, username: m.username, displayName: m.display_name, avatarUrl: m.avatar_url, isVerified: !!m.is_verified }
       : null,
@@ -180,7 +183,7 @@ async function pushMessage(row: any, userIds: string[]) {
       if (r.muted) continue;
       void pushToUser(r.user_id, {
         title: r.is_group ? (r.title ?? 'Group chat') : sender,
-        body: (r.is_group ? `${sender}: ` : '') + (text.length > 140 ? `${text.slice(0, 140)}…` : text),
+        body: (r.is_group ? `${sender}: ` : row.is_auto_reply ? 'AI reply: ' : '') + (text.length > 140 ? `${text.slice(0, 140)}…` : text),
         data: { type: 'message', conversationId: row.conversation_id },
         channelId: 'default',
       });
@@ -255,6 +258,7 @@ async function summarize(rows: any[], viewerId: string) {
       status: c.status as 'accepted' | 'pending',
       myRole: c.my_role as 'admin' | 'member',
       muted: !!c.muted,
+      aiReplyOff: !!c.ai_reply_off,
       unreadCount: c.unread ?? 0,
       lastMessageAt: new Date(c.last_message_at).toISOString(),
       lastMessage: c.lm_id
@@ -262,6 +266,7 @@ async function summarize(rows: any[], viewerId: string) {
             id: c.lm_id,
             senderId: c.lm_anon && c.lm_sender !== viewerId ? null : c.lm_sender,
             anonymous: !!c.lm_anon,
+            autoReply: !!c.lm_auto,
             kind: c.lm_kind,
             preview: preview({ kind: c.lm_kind, content: c.lm_content ?? '', unsent: !!c.lm_unsent, removed: !!c.lm_removed, mediaCount: c.lm_media ?? 0, mediaType: c.lm_media_type }),
             createdAt: new Date(c.lm_at).toISOString(),
@@ -302,10 +307,10 @@ async function summarize(rows: any[], viewerId: string) {
 export type ConversationDTO = Awaited<ReturnType<typeof summarize>>[number];
 
 const CONVERSATION_SELECT = `
-  SELECT c.*, p.status, p.role AS my_role, p.muted, p.last_read_at, p.cleared_at, p.pinned_at,
+  SELECT c.*, p.status, p.role AS my_role, p.muted, p.ai_reply_off, p.last_read_at, p.cleared_at, p.pinned_at,
          pm.id AS pm_id, pm.content AS pm_content, pm.kind AS pm_kind, pm.unsent_at AS pm_unsent, pm.removed_by_mod AS pm_removed,
          jsonb_array_length(pm.media) AS pm_media, pmu.display_name AS pm_sender_name, pm.is_anonymous AS pm_anon,
-         lm.id AS lm_id, lm.content AS lm_content, lm.kind AS lm_kind, lm.sender_id AS lm_sender, lm.is_anonymous AS lm_anon, lm.created_at AS lm_at,
+         lm.id AS lm_id, lm.content AS lm_content, lm.kind AS lm_kind, lm.sender_id AS lm_sender, lm.is_anonymous AS lm_anon, lm.is_auto_reply AS lm_auto, lm.created_at AS lm_at,
          lm.unsent_at AS lm_unsent, lm.removed_by_mod AS lm_removed, jsonb_array_length(lm.media) AS lm_media, lm.media->0->>'type' AS lm_media_type,
          (SELECT count(*) FROM messages m
            WHERE m.conversation_id = c.id AND m.sender_id IS DISTINCT FROM p.user_id AND m.kind <> 'system'
@@ -522,7 +527,28 @@ export const messageService = {
       return rows[0].id as string;
     });
 
-    return (await emitMessage(members, 'dm:message', id, { clientId: input.clientId ?? null }))!;
+    const sent = (await emitMessage(members, 'dm:message', id, { clientId: input.clientId ?? null }))!;
+    if (!conv.is_group) void afterPersonalMessage(conversationId, user.id, others[0]!);
+    return sent;
+  },
+
+  /**
+   * The AI's answer for someone who is away (auto-reply.service.ts did all the checks). Unlike send(), their unread
+   * count and read receipts stay as they are, and it never starts another AI reply.
+   */
+  async sendAutoReply(conversationId: string, ownerId: string, text: string) {
+    const content = cleanText(text).slice(0, 2000);
+    if (!content) return;
+    const id = await tx(async (c) => {
+      const { rows } = await c.query(
+        `INSERT INTO messages (conversation_id, sender_id, kind, content, is_auto_reply) VALUES ($1, $2, 'text', $3, true) RETURNING id`,
+        [conversationId, ownerId, content],
+      );
+      await c.query('UPDATE conversations SET last_message_at = now() WHERE id = $1', [conversationId]);
+      await c.query('UPDATE conversation_participants SET hidden = false WHERE conversation_id = $1', [conversationId]);
+      return rows[0].id as string;
+    });
+    await emitMessage(await participantIds(conversationId), 'dm:message', id, { clientId: null });
   },
 
   async markRead(conversationId: string, userId: string) {
@@ -559,10 +585,13 @@ export const messageService = {
     emit.user(userId, 'dm:unread', {});
   },
 
-  async update(conversationId: string, user: AuthUser, input: { title?: string | null; muted?: boolean; avatarMediaId?: string | null }) {
+  async update(conversationId: string, user: AuthUser, input: { title?: string | null; muted?: boolean; aiReplyOff?: boolean; avatarMediaId?: string | null }) {
     const conv = await membership(conversationId, user.id);
     if (input.muted !== undefined) {
       await query('UPDATE conversation_participants SET muted = $3 WHERE conversation_id = $1 AND user_id = $2', [conversationId, user.id, input.muted]);
+    }
+    if (input.aiReplyOff !== undefined) {
+      await query('UPDATE conversation_participants SET ai_reply_off = $3 WHERE conversation_id = $1 AND user_id = $2', [conversationId, user.id, input.aiReplyOff]);
     }
     if (input.title !== undefined) {
       if (!conv.is_group) throw badRequest('NOT_GROUP', 'Only groups can be renamed');

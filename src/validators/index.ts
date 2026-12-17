@@ -116,6 +116,7 @@ export const updateMeSchema = z.object({
   showActivity: z.boolean().optional(),
   readReceipts: z.boolean().optional(),
   messagePrivacy: z.enum(['everyone', 'friends']).optional(),
+  aiAutoReply: z.boolean().optional(), // the AI answers 1:1 chats while they're away
   profileLocked: z.boolean().optional(),
   friendsVisibility: z.enum(['public', 'friends', 'only_me']).optional(),
   shareAvatarToFeed: z.boolean().optional(),

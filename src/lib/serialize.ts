@@ -135,6 +135,7 @@ export function selfUser(row: any, anonAccountAgeHours: number) {
     showActivity: row.show_activity !== false,
     readReceipts: row.read_receipts !== false,
     messagePrivacy: (row.message_privacy ?? 'everyone') as 'everyone' | 'friends',
+    aiAutoReply: !!row.ai_auto_reply,
     followingVisibility: (row.following_visibility ?? 'public') as 'public' | 'friends' | 'only_me',
     friendsVisibility: (row.friends_visibility ?? 'public') as 'public' | 'friends' | 'only_me',
     anonAvailableAt: anonAvailableAt.toISOString(),
