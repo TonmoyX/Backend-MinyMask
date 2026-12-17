@@ -9,7 +9,7 @@
 //  • Waiting happens in memory, like presence: a server restart just means no AI reply for those messages.
 // ═══════════════════════════════════════════════════════════════
 import { one, query } from '../config/db.js';
-import { aiChatEnabled, aiPausedFor, awayReply, type AwayTurn } from '../lib/ai-chat.js';
+import { aiChatEnabled, awayModels, awayReply, type AwayTurn } from '../lib/ai-chat.js';
 import { logger } from '../lib/logger.js';
 import { isUsingApp } from '../lib/realtime.js';
 import { messageService } from './message.service.js';
@@ -18,20 +18,22 @@ import { getSettings } from './settings.service.js';
 const CONTEXT_MESSAGES = 30;
 const MAX_IN_A_ROW = 5; // AI replies in one chat without the owner writing in between
 const KEEP_TRYING_MS = 15 * 60_000; // the owner is using the app right now: look again for this long, then let it be
+const LOOK_AGAIN_MS = 10_000; // the wait is over: answer soon after they leave
+const MAX_FAILURES = 3; // the AI provider didn't answer: try again this often
 const MAX_AT_ONCE = 2; // the AI provider's limit is shared with the assistant
 
-const waiting = new Map<string, { timer: NodeJS.Timeout; since: number }>(); // "<conversation>:<owner>"
+const waiting = new Map<string, { timer: NodeJS.Timeout; since: number; held: boolean }>(); // "<conversation>:<owner>"
 let running = 0;
 
 export const autoReplyOn = () => aiChatEnabled && getSettings().ai.enabled && getSettings().ai.autoReplyEnabled && getSettings().features.messagingEnabled;
 const waitMs = () => getSettings().ai.autoReplyWaitSeconds * 1000;
 
-function arm(conversationId: string, ownerId: string, since: number, ms = waitMs()) {
+function arm(conversationId: string, ownerId: string, since: number, ms: number, held = false, failures = 0) {
   const key = `${conversationId}:${ownerId}`;
   clearTimeout(waiting.get(key)?.timer);
-  const timer = setTimeout(() => void fire(conversationId, ownerId, since), ms);
+  const timer = setTimeout(() => void fire(conversationId, ownerId, since, failures), ms);
   timer.unref();
-  waiting.set(key, { timer, since });
+  waiting.set(key, { timer, since, held });
 }
 
 /** A person sent a message in a 1:1 chat: the sender needs no AI there any more, the other person may. */
@@ -48,7 +50,8 @@ export async function afterPersonalMessage(conversationId: string, senderId: str
     );
     if (!on) return;
     // Several messages in a row get one answer: each new one restarts the wait, up to three waits in total
-    const since = waiting.get(`${conversationId}:${ownerId}`)?.since ?? Date.now();
+    const before = waiting.get(`${conversationId}:${ownerId}`);
+    const since = before && !before.held ? before.since : Date.now();
     arm(conversationId, ownerId, since, Math.max(1000, Math.min(waitMs(), since + 3 * waitMs() - Date.now())));
   } catch (err) {
     logger.warn({ err }, 'auto reply: could not be scheduled');
@@ -105,16 +108,17 @@ const asText = (r: Row) => {
   return [what, r.content].filter(Boolean).join(' ').slice(0, 600);
 };
 
-async function fire(conversationId: string, ownerId: string, since: number) {
+async function fire(conversationId: string, ownerId: string, since: number, failures: number) {
   const key = `${conversationId}:${ownerId}`;
   waiting.delete(key);
-  const again = () => { if (!waiting.has(key) && Date.now() - since < KEEP_TRYING_MS) arm(conversationId, ownerId, since); };
+  const again = (ms = LOOK_AGAIN_MS) => { if (!waiting.has(key) && Date.now() - since < KEEP_TRYING_MS) arm(conversationId, ownerId, since, ms, true, failures); };
   let counted = false;
   try {
+    const model = getSettings().ai.chatModel;
+    if (isUsingApp(ownerId)) return again();
     const rows = await unanswered(conversationId, ownerId);
     if (!rows) return;
-    const model = getSettings().ai.chatModel;
-    if (isUsingApp(ownerId) || aiPausedFor(model) > 0 || running >= MAX_AT_ONCE) return again();
+    if (!awayModels(model).length || running >= MAX_AT_ONCE) return again();
     running++;
     counted = true;
     const turns: AwayTurn[] = rows.map((r) => ({ from: r.sender_id !== ownerId ? 'them' : r.is_auto_reply ? 'me_ai' : 'me', text: asText(r) }));
@@ -122,10 +126,12 @@ async function fire(conversationId: string, ownerId: string, since: number) {
     if (!text) return; // nothing to answer ("ok", "good night"), or nothing safe to say
     // The owner may have come back, or more may have arrived, while the AI was writing
     const now = await unanswered(conversationId, ownerId);
-    if (!now || now.at(-1)!.id !== rows.at(-1)!.id || isUsingApp(ownerId) || waiting.has(key)) return;
+    if (isUsingApp(ownerId)) return again();
+    if (!now || now.at(-1)!.id !== rows.at(-1)!.id || waiting.has(key)) return;
     await messageService.sendAutoReply(conversationId, ownerId, text);
   } catch (err) {
     logger.warn({ reason: (err as Error)?.message }, 'auto reply failed'); // never the messages themselves
+    if (++failures < MAX_FAILURES) again(failures * 20_000);
   } finally {
     if (counted) running--;
   }

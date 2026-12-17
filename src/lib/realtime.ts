@@ -28,11 +28,12 @@ export function isOnline(userId: string) {
 
 /**
  * Is this person looking at the app or website right now? Being connected isn't enough: the phone app stays connected
- * in the background to ring for calls. Clients report it ('app:active'); one that never did counts as in use.
+ * in the background to ring for calls, and a browser tab (the admin panel too) can stay open all day. Only a client that
+ * reports 'app:active' counts. Whoever is missed by this and opens the chat still marks it read, which stops the AI too.
  */
 export function isUsingApp(userId: string) {
   for (const id of io?.sockets.adapter.rooms.get(`user:${userId}`) ?? []) {
-    if (io!.sockets.sockets.get(id)?.data.active !== false) return true;
+    if (io!.sockets.sockets.get(id)?.data.active === true) return true;
   }
   return false;
 }

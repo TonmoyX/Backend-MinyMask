@@ -367,8 +367,28 @@ const AWAY_SCHEMA = {
 const AWAY_BLOCKED = /https?:\/\/|www\.|\S@\S+\.\S|[0-9\u09e6-\u09ef](?:[\s().-]*[0-9\u09e6-\u09ef]){4,}/i;
 const BANGLA = /[\u0980-\u09ff]/;
 
-/** The reply for someone who is away, or null when there is nothing to answer (or nothing safe to say). */
-export async function awayReply(turns: AwayTurn[], model: string, signal?: AbortSignal): Promise<string | null> {
+/**
+ * Models that can write it now, best first. The provider's free plan allows each model only about 100 requests a day
+ * for the whole site, so when one is used up (or down) the next one takes over.
+ */
+export const awayModels = (first: string) =>
+  [...new Set([first, env.AI_SEARCH_MODEL, env.AI_VISION_MODEL])].filter((m) => aiPausedFor(m) === 0);
+
+/** The reply for someone who is away, or null when there is nothing to answer. Throws when no model gave a usable one. */
+export async function awayReply(turns: AwayTurn[], first: string, signal?: AbortSignal): Promise<string | null> {
+  let failed: unknown = new Error(AI_MAINTENANCE);
+  for (const model of awayModels(first)) {
+    try {
+      return await awayReplyWith(turns, model, signal);
+    } catch (err) {
+      if (signal?.aborted) throw err;
+      failed = err;
+    }
+  }
+  throw failed;
+}
+
+async function awayReplyWith(turns: AwayTurn[], model: string, signal?: AbortSignal): Promise<string | null> {
   if (aiChatProvider === 'demo') return '(Demo, not a real AI) I am away right now and will reply later.';
   // Their last message with words in it: "[photo]" says nothing about the language
   const last = [...turns].reverse().find((t) => t.from === 'them' && !/^\[[a-z ]+\]$/.test(t.text))?.text ?? '';
@@ -385,11 +405,12 @@ export async function awayReply(turns: AwayTurn[], model: string, signal?: Abort
     ],
   }, signal);
   const r = JSON.parse((await res.json())?.choices?.[0]?.message?.content ?? '{}') as { address?: string; send?: boolean; reply?: string };
-  let text = String(r.reply ?? '').replace(/^\s*\W?\s*(ai reply|auto reply)\s*\W?\s*:\s*/i, '').replace(/^(tui|tumi|apni),\s*/i, '').trim().slice(0, 500);
+  let text = String(r.reply ?? '').replace(/^\s*\W?\s*(ai reply|auto reply)\s*\W?\s*:\s*/i, '').replace(/^(tui|tumi|apni),\s*/i, '').replace(/,\s*(tui|tumi|apni)(?=[.!]?$)/i, '').trim().slice(0, 500);
   // Small models mix the forms of "you": between friends "tomake" after "tui" sounds cold
   if (r.address === 'tui') text = text.replace(/\b(tui ke|tomake)\b/gi, 'toke').replace(/\b(janabo|bolbo|janacchi) tui\b/gi, '$1 toke').replace(/\btui (janabo|bolbo|janacchi)\b/gi, 'toke $1').replace(/\btomar\b/gi, 'tor').replace(/\btumi\b/gi, 'tui');
-  if (r.send !== true || !text || AWAY_BLOCKED.test(text)) return null;
-  if (/[a-z]/i.test(last) && !BANGLA.test(last) && BANGLA.test(text)) return null; // wrong script: better silent than odd
+  if (r.send === false) return null;
+  if (!text || AWAY_BLOCKED.test(text)) throw new Error('AI_UNUSABLE');
+  if (/[a-z]/i.test(last) && !BANGLA.test(last) && BANGLA.test(text)) throw new Error('AI_UNUSABLE'); // wrong script
   return text;
 }
 
