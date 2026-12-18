@@ -4,12 +4,8 @@ export const uuid = z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a
 export const idParam = z.object({ id: uuid });
 export const postIdParam = z.object({ postId: uuid });
 
-const password = z
-  .string()
-  .min(8, 'Password must be at least 8 characters')
-  .max(128)
-  .regex(/[a-zA-Z]/, 'Password must contain a letter')
-  .regex(/[0-9]/, 'Password must contain a number');
+// Only a minimum length; the sign-up page suggests a stronger one. Staff accounts have a stricter rule (see auth.service)
+const password = z.string().min(6, 'Password must be at least 6 characters').max(128, 'Password can be at most 128 characters');
 
 export const username = z
   .string()

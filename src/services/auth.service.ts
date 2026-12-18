@@ -110,6 +110,14 @@ async function issueEmailToken(userId: string, type: 'verify' | 'reset') {
   return token;
 }
 
+/** Moderators and admins can see other people's data, so their passwords still need a minimum strength. */
+function assertStaffPassword(role: string | undefined, password: string) {
+  if (!role || role === 'user') return;
+  if (password.length < 8 || !/[a-zA-Z]/.test(password) || !/[0-9]/.test(password)) {
+    throw badRequest('WEAK_PASSWORD', 'Staff accounts need a password of at least 8 characters, with a letter and a number');
+  }
+}
+
 async function consumeEmailToken(token: string, type: 'verify' | 'reset') {
   const row = await one<{ id: string; user_id: string }>(
     `UPDATE email_tokens SET used_at = now()
@@ -325,6 +333,12 @@ export const authService = {
   },
 
   async resetPassword(token: string, password: string) {
+    // Checked before the link is used up, so a refused password can be corrected on the same link
+    const owner = await one<{ role: string }>(
+      "SELECT u.role FROM email_tokens t JOIN users u ON u.id = t.user_id WHERE t.token_hash = $1 AND t.type = 'reset'",
+      [sha256(token)],
+    );
+    assertStaffPassword(owner?.role, password);
     const userId = await consumeEmailToken(token, 'reset');
     await tx(async (c) => {
       await c.query('UPDATE users SET password_hash = $2 WHERE id = $1', [userId, await bcrypt.hash(password, BCRYPT_COST)]);
@@ -335,8 +349,9 @@ export const authService = {
   },
 
   async changePassword(userId: string, sessionId: string, current: string, next: string) {
-    const u = await one('SELECT password_hash FROM users WHERE id = $1', [userId]);
+    const u = await one('SELECT password_hash, role FROM users WHERE id = $1', [userId]);
     if (!u || !(await bcrypt.compare(current, u.password_hash))) throw badRequest('WRONG_PASSWORD', 'Current password is incorrect');
+    assertStaffPassword(u.role, next);
     await query('UPDATE users SET password_hash = $2 WHERE id = $1', [userId, await bcrypt.hash(next, BCRYPT_COST)]);
     await query('UPDATE sessions SET revoked_at = now() WHERE user_id = $1 AND id <> $2 AND revoked_at IS NULL', [userId, sessionId]);
     await auditService.log({ actorId: userId, action: 'PASSWORD_CHANGE', targetId: userId, targetType: 'user' });
