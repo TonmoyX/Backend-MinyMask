@@ -319,13 +319,19 @@ const RING_TIMEOUT_MS = 45_000;
 
 const inCall = (userId: string) =>
   [...calls.values()].some((c) => c.callerId === userId || c.calleeId === userId) || inGroupCall(userId);
+/** On an iPhone the ring can only be replaced, not taken back: by "Missed call", or quietly by "Call ended". */
+const ringOverOnIphone = (c: { id: string; kind: 'audio' | 'video' }, reason: 'missed' | 'ended', name: string, missed: string) =>
+  reason === 'missed'
+    ? { kind: 'service' as const, title: 'Missed call', body: missed, collapseId: c.id }
+    : { kind: 'call' as const, title: name, body: `${c.kind === 'video' ? 'Video' : 'Voice'} call ended`, collapseId: c.id, quiet: true };
+
 /** Tell the callee's phones to stop ringing; `missed` also leaves a "Missed call" notification. */
 function pushRingOver(c: Call, reason: 'missed' | 'ended') {
   const name = (c.incoming?.from as { displayName?: string } | undefined)?.displayName ?? 'Someone';
   void pushToUser(c.calleeId, {
     data: { type: 'call_end', callId: c.id, conversationId: c.conversationId, kind: c.kind, reason, name },
     ttl: reason === 'missed' ? 24 * 3600 : 60, // a phone that was off still learns about the call it missed
-    visible: reason === 'missed' ? { title: 'Missed call', body: `${name} tried to ${c.kind === 'video' ? 'video ' : ''}call you`, channelId: 'default' } : undefined,
+    visible: ringOverOnIphone(c, reason, name, `${name} tried to ${c.kind === 'video' ? 'video ' : ''}call you`),
   });
 }
 
@@ -397,7 +403,7 @@ function registerCallHandlers(socket: Socket, userId: string) {
       void pushToUser(peer, {
         data: { type: 'call', callId: call.id, conversationId, kind: callKind, name, avatarUrl: me?.avatar_url ?? '', declineKey: call.declineKey },
         ttl: Math.round(RING_TIMEOUT_MS / 1000),
-        visible: { title: name, body: callKind === 'video' ? 'Incoming video call' : 'Incoming voice call', channelId: 'call_s1v0', categoryId: 'incoming_call' },
+        visible: { title: name, body: callKind === 'video' ? 'Incoming video call' : 'Incoming voice call', kind: 'call', categoryId: 'incoming_call', collapseId: call.id },
       });
       reply({ callId: call.id });
     } catch (err) {
@@ -499,6 +505,7 @@ function pushGroupRingOver(g: GroupCall, userIds: string[], reason: 'missed' | '
   void pushToUsers(userIds, {
     data: { type: 'call_end', callId: g.id, conversationId: g.conversationId, kind: g.kind, reason, name: g.title, group: true },
     ttl: reason === 'missed' ? 24 * 3600 : 60,
+    visible: ringOverOnIphone(g, reason, g.title, g.title),
   });
 }
 
@@ -583,10 +590,10 @@ function registerGroupCallHandlers(socket: Socket, userId: string) {
       });
       g.title = conv?.title || 'Group call';
       g.ringing = new Set(members.filter((id) => id !== userId && !g.participants.has(id)));
-      // No `visible`: an iOS banner couldn't ring or be taken back
       void pushToUsers([...g.ringing], {
         data: { type: 'call', callId: g.id, conversationId, kind: g.kind, name: g.title, avatarUrl: me?.avatarUrl ?? '', group: true },
         ttl: Math.round(RING_TIMEOUT_MS / 1000),
+        visible: { kind: 'call', title: g.title, body: `${me?.displayName ?? 'Someone'} started a ${g.kind === 'video' ? 'video' : 'voice'} call`, categoryId: 'incoming_call', collapseId: g.id },
       });
       await broadcastGroupCallState(conversationId);
       reply({ callId: g.id, conversationId, kind: g.kind, participants: [] });

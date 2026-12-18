@@ -62,11 +62,14 @@ accountRoutes.delete('/', selfOrSuspended, authLimiter, validate({ body: z.objec
 });
 
 // Mobile push token (Expo) — lets the server ring incoming calls while the app is in the background or closed
-const pushTokenBody = z.object({ token: z.string().max(200).refine(isPushToken, 'Invalid push token'), platform: z.enum(['android', 'ios']).optional() }).strict();
+const pushPrefs = z.object({
+  notifyPrivate: z.boolean(), notifyGroups: z.boolean(), notifyActivity: z.boolean(), preview: z.boolean(), msgSound: z.boolean(), callSound: z.boolean(),
+}).partial(); // unknown ones are dropped, so a newer app can send more
+const pushTokenBody = z.object({ token: z.string().max(200).refine(isPushToken, 'Invalid push token'), platform: z.enum(['android', 'ios']).optional(), prefs: pushPrefs.optional() }).strict();
 accountRoutes.post('/push-tokens', validate({ body: pushTokenBody }), async (req, res) => {
   if (!req.user) throw unauthorized();
-  const { token, platform } = req.body as z.infer<typeof pushTokenBody>;
-  await saveToken(req.user.id, token, platform ?? 'android');
+  const { token, platform, prefs } = req.body as z.infer<typeof pushTokenBody>;
+  await saveToken(req.user.id, token, platform ?? 'android', prefs);
   res.status(204).end();
 });
 accountRoutes.delete('/push-tokens', validate({ body: pushTokenBody }), async (req, res) => {

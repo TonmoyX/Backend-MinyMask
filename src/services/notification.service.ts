@@ -73,7 +73,7 @@ async function pushNotification(n: NewNotification, id: string) {
     if (!body) return;
     await pushToUser(n.userId, {
       data: { type: 'notification', id }, // the app fetches the rest
-      visible: { title: n.type === 'security' ? 'Security alert' : 'MinyMask', body, channelId: 'default' },
+      visible: { title: n.type === 'security' ? 'Security alert' : 'MinyMask', body, kind: verb ? 'activity' : 'service' },
       ttl: 24 * 3600,
       skipOpen: true,
     });

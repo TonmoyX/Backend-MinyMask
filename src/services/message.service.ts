@@ -185,7 +185,8 @@ async function pushMessage(row: any, userIds: string[]) {
       visible: {
         title: group ? (title ?? 'Group chat') : sender,
         body: (group ? `${sender}: ` : row.is_auto_reply ? '✨ ' : '') + (text.length > 140 ? `${text.slice(0, 140)}…` : text),
-        channelId: 'default',
+        kind: group ? 'group' : 'private',
+        threadId: row.conversation_id,
       },
       ttl: 24 * 3600,
       skipOpen: true,
