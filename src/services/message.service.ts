@@ -7,7 +7,7 @@ import type { PoolClient } from 'pg';
 import { one, query, tx } from '../config/db.js';
 import { assertVerifiedEmail } from '../lib/verified.js';
 import { AppError, badRequest, forbidden, notFound } from '../lib/errors.js';
-import { pushToUser } from '../lib/push.js';
+import { pushToUsers } from '../lib/push.js';
 import { emit, forgetMembership, isOnline } from '../lib/realtime.js';
 import { callLabel, messageText, parseCall } from '../lib/call-record.js';
 import { cleanText } from '../lib/text.js';
@@ -161,33 +161,35 @@ async function emitMessage(members: string[], event: 'dm:message' | 'dm:edit', i
   if (event === 'dm:message') {
     const online = members.filter((u) => u !== row.sender_id && isOnline(u));
     if (online.length) void markDelivered(row.conversation_id, online, members);
-    // Not connected (app closed and its background service stopped): a phone push instead
-    const offline = members.filter((u) => u !== row.sender_id && !isOnline(u));
-    if (offline.length && row.kind !== 'system' && row.kind !== 'call') void pushMessage(row, offline);
+    // Phones where the app isn't open right now: a push
+    if (row.kind !== 'system' && row.kind !== 'call') void pushMessage(row, members.filter((u) => u !== row.sender_id));
   }
   return serializeMessage(row, row.sender_id ?? undefined);
 }
 
-/** Phone push for a new message to members who aren't connected. Respects mute; anonymous senders stay anonymous. */
+/** Phone push for a new message. Respects mute; anonymous senders stay anonymous. */
 async function pushMessage(row: any, userIds: string[]) {
   try {
-    const { rows } = await query<{ user_id: string; muted: boolean; is_group: boolean; title: string | null }>(
-      `SELECT p.user_id, p.muted, c.is_group, c.title FROM conversation_participants p JOIN conversations c ON c.id = p.conversation_id
-        WHERE p.conversation_id = $1 AND p.user_id = ANY($2::uuid[]) AND p.status = 'accepted'`,
+    const { rows } = await query<{ user_id: string; is_group: boolean; title: string | null }>(
+      `SELECT p.user_id, c.is_group, c.title FROM conversation_participants p JOIN conversations c ON c.id = p.conversation_id
+        WHERE p.conversation_id = $1 AND p.user_id = ANY($2::uuid[]) AND NOT p.muted`,
       [row.conversation_id, userIds],
     );
+    if (!rows.length) return;
     const media = Array.isArray(row.media) ? row.media : [];
     const text = preview({ kind: row.kind, content: row.content ?? '', unsent: false, removed: false, mediaCount: media.length, mediaType: media[0]?.type ?? null });
     const sender = row.is_anonymous ? 'Anonymous' : (row.display_name ?? 'MinyMask');
-    for (const r of rows) {
-      if (r.muted) continue;
-      void pushToUser(r.user_id, {
-        title: r.is_group ? (r.title ?? 'Group chat') : sender,
-        body: (r.is_group ? `${sender}: ` : row.is_auto_reply ? '✨ ' : '') + (text.length > 140 ? `${text.slice(0, 140)}…` : text),
-        data: { type: 'message', conversationId: row.conversation_id },
+    const { is_group: group, title } = rows[0]!;
+    await pushToUsers(rows.map((r) => r.user_id), {
+      data: { type: 'message', conversationId: row.conversation_id, messageId: row.id }, // the app fetches the text (see `waiting`)
+      visible: {
+        title: group ? (title ?? 'Group chat') : sender,
+        body: (group ? `${sender}: ` : row.is_auto_reply ? '✨ ' : '') + (text.length > 140 ? `${text.slice(0, 140)}…` : text),
         channelId: 'default',
-      });
-    }
+      },
+      ttl: 24 * 3600,
+      skipOpen: true,
+    });
   } catch {
     // push is best-effort
   }
@@ -352,6 +354,25 @@ export const messageService = {
     const { rows } = await query(`${CONVERSATION_SELECT} WHERE p.user_id = $1 AND c.id = $2`, [userId, conversationId]);
     if (!rows[0]) throw notFound('Conversation');
     return (await summarize(rows, userId))[0]!;
+  },
+
+  /**
+   * What a phone shows after a message push: the chat and its latest unread messages, oldest first (none → it was read
+   * meanwhile). The phone has them now, so they count as delivered.
+   */
+  async waiting(conversationId: string, userId: string) {
+    const conversation = await this.get(conversationId, userId);
+    const { rows } = await query(
+      `${MESSAGE_SELECT}
+         JOIN conversation_participants p ON p.conversation_id = m.conversation_id AND p.user_id = $2
+        WHERE m.conversation_id = $1 AND m.sender_id IS DISTINCT FROM $2 AND m.kind NOT IN ('system', 'call') AND m.unsent_at IS NULL
+          AND m.created_at > greatest(coalesce(p.last_read_at, '-infinity'), coalesce(p.cleared_at, '-infinity'))
+          AND NOT EXISTS (SELECT 1 FROM message_hidden h WHERE h.message_id = m.id AND h.user_id = $2)
+        ORDER BY m.created_at DESC, m.id DESC LIMIT 6`,
+      [conversationId, userId],
+    );
+    if (rows.length) void markDelivered(conversationId, [userId]);
+    return { conversation, messages: rows.reverse().map((r) => serializeMessage(r, userId)).filter((m) => !m.removed) };
   },
 
   async unreadCounts(userId: string) {

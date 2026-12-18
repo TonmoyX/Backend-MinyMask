@@ -1,6 +1,6 @@
 import { query } from '../config/db.js';
 import { pushToUser } from '../lib/push.js';
-import { emit, isOnline } from '../lib/realtime.js';
+import { emit } from '../lib/realtime.js';
 import { decodeCursor, encodeCursor } from '../lib/serialize.js';
 import { identityService } from './identity.service.js';
 
@@ -63,21 +63,19 @@ const PUSH_TEXT: Record<NewNotification['type'], string> = {
 async function pushNotification(n: NewNotification, id: string) {
   try {
     let who = 'Someone';
-    let username: string | null = null;
     if (n.actorAnon) who = 'Anonymous';
     else if (n.actorId) {
-      const { rows } = await query<{ display_name: string; username: string }>('SELECT display_name, username FROM users WHERE id = $1', [n.actorId]);
+      const { rows } = await query<{ display_name: string }>('SELECT display_name FROM users WHERE id = $1', [n.actorId]);
       who = rows[0]?.display_name ?? who;
-      username = rows[0]?.username ?? null;
     }
     const verb = PUSH_TEXT[n.type];
     const body = verb ? `${who} ${verb}` : (n.message ?? '').slice(0, 160);
     if (!body) return;
     await pushToUser(n.userId, {
-      title: verb ? 'MinyMask' : n.type === 'security' ? 'Security alert' : 'MinyMask',
-      body,
-      data: { type: 'notification', id, kind: n.type, postId: n.postId ?? null, username },
-      channelId: 'default',
+      data: { type: 'notification', id }, // the app fetches the rest
+      visible: { title: n.type === 'security' ? 'Security alert' : 'MinyMask', body, channelId: 'default' },
+      ttl: 24 * 3600,
+      skipOpen: true,
     });
   } catch {
     // push is best-effort
@@ -97,8 +95,7 @@ export const notificationService = {
       [n.userId, n.type, n.actorAnon ? null : (n.actorId ?? null), n.postId ?? null, n.commentId ?? null, n.message ?? null, !!n.actorAnon],
     );
     emit.user(n.userId, 'notification', { id: rows[0].id, type: n.type });
-    // App closed (no live connection): a phone push. While connected, the app shows it itself.
-    if (!isOnline(n.userId)) void pushNotification(n, rows[0].id);
+    void pushNotification(n, rows[0].id); // phones with the app closed
   },
 
   /**

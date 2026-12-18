@@ -15,6 +15,7 @@ import { postService } from '../services/post.service.js';
 import { publicSettings } from '../services/settings.service.js';
 import { userService } from '../services/user.service.js';
 import * as v from '../validators/index.js';
+import { declineCall } from '../lib/realtime.js';
 import { hasRelay, turnServers, type IceServer } from '../lib/turn.js';
 
 // ── /feed ──
@@ -163,6 +164,11 @@ callRoutes.get('/config', requireAuth, async (_req, res) => {
   ];
   res.set('Cache-Control', 'no-store');
   res.json({ iceServers, relay: hasRelay(iceServers) });
+});
+
+// "Decline" on the phone's call notification. The app may be closed, so there's no session: the key came with the ring.
+callRoutes.post('/:id/decline', validate({ params: v.idParam, body: z.object({ key: v.uuid }).strict() }), (req, res) => {
+  res.json({ declined: declineCall(req.validated!.params.id, (req.body as { key: string }).key) });
 });
 
 // ── /settings (public, drives the frontend) ──

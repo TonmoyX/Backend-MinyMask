@@ -43,6 +43,7 @@ const schema = z.object({
   IP_HASH_SALT: hex32,
 
   // Cloudflare R2 (S3-compatible). If unset, uploads fall back to local disk.
+  EXPO_PUSH_URL: z.string().url().default('https://exp.host/--/api/v2/push/send'), // tests point this at a local stand-in
   R2_ACCOUNT_ID: z.string().optional(),
   R2_ACCESS_KEY_ID: z.string().optional(),
   R2_SECRET_ACCESS_KEY: z.string().optional(),

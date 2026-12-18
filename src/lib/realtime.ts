@@ -6,7 +6,7 @@ import { verifyAccessToken } from './jwt.js';
 import { ROLE_RANK, type Role } from '../types/index.js';
 import { logger } from './logger.js';
 import { randomUUID } from 'crypto';
-import { hasTokens, pushToUser } from './push.js';
+import { isPushToken, pushToUser, pushToUsers } from './push.js';
 
 let io: Server | null = null;
 
@@ -34,6 +34,14 @@ export function isOnline(userId: string) {
 export function isUsingApp(userId: string) {
   for (const id of io?.sockets.adapter.rooms.get(`user:${userId}`) ?? []) {
     if (io!.sockets.sockets.get(id)?.data.active === true) return true;
+  }
+  return false;
+}
+
+/** Is the app open on this very phone? A browser tab or another phone being online must not keep this one silent. */
+export function deviceConnected(userId: string, pushToken: string) {
+  for (const id of io?.sockets.adapter.rooms.get(`user:${userId}`) ?? []) {
+    if (io!.sockets.sockets.get(id)?.data.device === pushToken) return true;
   }
   return false;
 }
@@ -152,6 +160,9 @@ export function initRealtime(server: HttpServer) {
 
     // On screen and in use, or in the background / idle (see isUsingApp). Never shown to anyone.
     socket.on('app:active', (active: unknown) => { socket.data.active = active === true; });
+
+    // Which phone this is (its push token): while it's connected, messages reach it here instead of as a push
+    socket.on('app:device', (token: unknown) => { if (typeof token === 'string' && isPushToken(token)) socket.data.device = token; });
 
     // Typing indicator — relayed only to other participants of that conversation
     socket.on('dm:typing', async (p: unknown) => {
@@ -300,12 +311,31 @@ interface Call {
   timer?: NodeJS.Timeout;
   /** The call:incoming payload — re-sent when the callee's app connects (opened from the ringing push). */
   incoming?: Record<string, unknown>;
+  /** Lets the callee's phone decline from the notification without opening the app (only their devices get it). */
+  declineKey: string;
 }
 const calls = new Map<string, Call>();
 const RING_TIMEOUT_MS = 45_000;
 
 const inCall = (userId: string) =>
   [...calls.values()].some((c) => c.callerId === userId || c.calleeId === userId) || inGroupCall(userId);
+/** Tell the callee's phones to stop ringing; `missed` also leaves a "Missed call" notification. */
+function pushRingOver(c: Call, reason: 'missed' | 'ended') {
+  const name = (c.incoming?.from as { displayName?: string } | undefined)?.displayName ?? 'Someone';
+  void pushToUser(c.calleeId, {
+    data: { type: 'call_end', callId: c.id, conversationId: c.conversationId, kind: c.kind, reason, name },
+    ttl: reason === 'missed' ? 24 * 3600 : 60, // a phone that was off still learns about the call it missed
+    visible: reason === 'missed' ? { title: 'Missed call', body: `${name} tried to ${c.kind === 'video' ? 'video ' : ''}call you`, channelId: 'default' } : undefined,
+  });
+}
+
+/** Decline from the phone's call notification: no session there, just this call's own key. */
+export function declineCall(callId: string, key: string): boolean {
+  const c = calls.get(callId);
+  if (!c || c.acceptedAt || c.declineKey !== key) return false;
+  void finishCall(c, 'declined');
+  return true;
+}
 const peerOf = (c: Call, userId: string) => (c.callerId === userId ? c.calleeId : c.callerId);
 const isParty = (c: Call | undefined, userId: string): c is Call => !!c && (c.callerId === userId || c.calleeId === userId);
 
@@ -316,15 +346,7 @@ async function finishCall(c: Call, status: 'ended' | 'missed' | 'declined' | 'bu
   const duration = c.acceptedAt ? Math.round((Date.now() - c.acceptedAt) / 1000) : 0;
   const final = status === 'ended' && !c.acceptedAt ? 'missed' : status;
   emit.users([c.callerId, c.calleeId], 'call:ended', { callId: c.id, reason: final, duration });
-  if (final === 'missed' && c.incoming) {
-    const from = (c.incoming.from as { displayName?: string } | undefined)?.displayName ?? 'Someone';
-    void pushToUser(c.calleeId, {
-      title: 'Missed call',
-      body: `${from} tried to ${c.kind === 'video' ? 'video ' : ''}call you`,
-      data: { type: 'missed_call', callId: c.id, conversationId: c.conversationId },
-      channelId: 'default',
-    });
-  }
+  if (c.incoming && !c.acceptedAt) pushRingOver(c, final === 'missed' ? 'missed' : 'ended');
   try {
     const { messageService } = await import('../services/message.service.js');
     await messageService.recordCall(c.conversationId, c.callerId, { kind: c.kind, status: final, duration });
@@ -353,16 +375,15 @@ function registerCallHandlers(socket: Socket, userId: string) {
       const peer = await messageService.callPeer(conversationId, userId);
       if (inCall(userId)) return reply({ error: "You're already in a call" });
 
-      const call: Call = { id: randomUUID(), conversationId, callerId: userId, calleeId: peer, kind: callKind };
+      const call: Call = { id: randomUUID(), conversationId, callerId: userId, calleeId: peer, kind: callKind, declineKey: randomUUID() };
       calls.set(call.id, call);
       if (inCall(peer) && [...calls.values()].filter((c) => isParty(c, peer)).length > 1) {
         reply({ callId: call.id });
         return void finishCall(call, 'busy');
       }
       // Not connected right now (phone asleep, app in the background, network switching)? Keep ringing anyway: the
-      // app's background connection usually comes back within seconds, and every new connection gets the calls still
-      // ringing for that person (see the connection handler). Only the ring timeout turns it into a missed call.
-      const pushable = await hasTokens(peer).catch(() => false);
+      // push below rings the phone, and every new connection gets the calls still ringing for that person (see the
+      // connection handler). Only the ring timeout turns it into a missed call.
       const me = await one<{ username: string; display_name: string; avatar_url: string | null }>('SELECT username, display_name, avatar_url FROM users WHERE id = $1', [userId]);
       call.timer = setTimeout(() => void finishCall(call, 'missed'), RING_TIMEOUT_MS);
       call.incoming = {
@@ -370,19 +391,14 @@ function registerCallHandlers(socket: Socket, userId: string) {
         from: { id: userId, username: me?.username, displayName: me?.display_name, avatarUrl: me?.avatar_url },
       };
       emit.user(peer, 'call:incoming', call.incoming);
-      // Ring the phone too: the app may be in the background, closed, or the screen off. While it's open the app
-      // hides this banner and rings in-app from the socket event above.
-      if (pushable) {
-        void pushToUser(peer, {
-          title: me?.display_name ?? 'MinyMask',
-          body: callKind === 'video' ? 'Incoming video call' : 'Incoming voice call',
-          data: { type: 'call', callId: call.id, conversationId, kind: callKind },
-          channelId: 'call_s1v0', // app's default call channel: ringtone, no vibration
-          categoryId: 'incoming_call',
-          ttl: Math.round(RING_TIMEOUT_MS / 1000),
-          priority: 'high',
-        });
-      }
+      // Ring the phone too: the app may be in the background, closed, or the screen off. While it's on screen the app
+      // ignores this and rings in-app from the socket event above.
+      const name = me?.display_name ?? 'MinyMask';
+      void pushToUser(peer, {
+        data: { type: 'call', callId: call.id, conversationId, kind: callKind, name, avatarUrl: me?.avatar_url ?? '', declineKey: call.declineKey },
+        ttl: Math.round(RING_TIMEOUT_MS / 1000),
+        visible: { title: name, body: callKind === 'video' ? 'Incoming video call' : 'Incoming voice call', channelId: 'call_s1v0', categoryId: 'incoming_call' },
+      });
       reply({ callId: call.id });
     } catch (err) {
       reply({ error: err instanceof Error ? err.message : 'Call failed' });
@@ -402,6 +418,7 @@ function registerCallHandlers(socket: Socket, userId: string) {
     if (c.timer) clearTimeout(c.timer);
     emit.user(c.callerId, 'call:accepted', { callId: c.id });
     emit.user(c.calleeId, 'call:handled', { callId: c.id, by: socket.id }); // stop ringing on the callee's other tabs
+    pushRingOver(c, 'ended'); // … and phones
   });
 
   socket.on('call:reject', (p: unknown) => {
@@ -440,6 +457,8 @@ interface GroupCall {
   startedAt: number;
   connectedAt?: number; // when a second person joined
   ringTimer?: NodeJS.Timeout;
+  title: string;
+  ringing: Set<string>; // members whose phones were rung and who haven't answered
 }
 const groupCalls = new Map<string, GroupCall>();
 const groupCallByConversation = new Map<string, string>();
@@ -474,11 +493,22 @@ async function broadcastGroupCallState(conversationId: string) {
     : { conversationId, callId: null });
 }
 
+/** Stop the group ring on these members' phones. */
+function pushGroupRingOver(g: GroupCall, userIds: string[], reason: 'missed' | 'ended') {
+  for (const id of userIds) g.ringing.delete(id);
+  void pushToUsers(userIds, {
+    data: { type: 'call_end', callId: g.id, conversationId: g.conversationId, kind: g.kind, reason, name: g.title, group: true },
+    ttl: reason === 'missed' ? 24 * 3600 : 60,
+  });
+}
+
 async function endGroupCall(g: GroupCall) {
   if (!groupCalls.has(g.id)) return;
   groupCalls.delete(g.id);
   groupCallByConversation.delete(g.conversationId);
   if (g.ringTimer) clearTimeout(g.ringTimer);
+  // Only while their phones can still be ringing; afterwards the ring has stopped by itself
+  if (Date.now() - g.startedAt < RING_TIMEOUT_MS + 5000) pushGroupRingOver(g, [...g.ringing], g.connectedAt ? 'ended' : 'missed');
   const ids = [...g.participants.keys()];
   g.participants.clear();
   if (ids.length) emit.users(ids, 'gcall:ended', { callId: g.id });
@@ -539,7 +569,7 @@ function registerGroupCallHandlers(socket: Socket, userId: string) {
 
       const g: GroupCall = {
         id: randomUUID(), conversationId, kind: kind === 'video' ? 'video' : 'audio', startedBy: userId,
-        participants: new Map([[userId, socket.id]]), everJoined: 1, startedAt: Date.now(),
+        participants: new Map([[userId, socket.id]]), everJoined: 1, startedAt: Date.now(), title: 'Group call', ringing: new Set(),
       };
       groupCalls.set(g.id, g);
       groupCallByConversation.set(conversationId, g.id);
@@ -550,6 +580,13 @@ function registerGroupCallHandlers(socket: Socket, userId: string) {
       const conv = await one<{ title: string | null }>('SELECT title FROM conversations WHERE id = $1', [conversationId]);
       emit.users(members.filter((id) => id !== userId && isOnline(id)), 'gcall:ring', {
         callId: g.id, conversationId, kind: g.kind, title: conv?.title ?? null, from: me,
+      });
+      g.title = conv?.title || 'Group call';
+      g.ringing = new Set(members.filter((id) => id !== userId && !g.participants.has(id)));
+      // No `visible`: an iOS banner couldn't ring or be taken back
+      void pushToUsers([...g.ringing], {
+        data: { type: 'call', callId: g.id, conversationId, kind: g.kind, name: g.title, avatarUrl: me?.avatarUrl ?? '', group: true },
+        ttl: Math.round(RING_TIMEOUT_MS / 1000),
       });
       await broadcastGroupCallState(conversationId);
       reply({ callId: g.id, conversationId, kind: g.kind, participants: [] });
@@ -571,6 +608,7 @@ function registerGroupCallHandlers(socket: Socket, userId: string) {
     // Everyone already inside expects an offer from the newcomer
     emit.users(others, 'gcall:peer-joined', { callId: g.id, user: me });
     emit.user(userId, 'gcall:handled', { callId: g.id, by: socket.id }); // stop ringing on my other tabs
+    if (g.ringing.has(userId)) pushGroupRingOver(g, [userId], 'ended'); // … and phones
     await broadcastGroupCallState(g.conversationId);
     return { callId: g.id, conversationId: g.conversationId, kind: g.kind, participants: await profiles(others) };
   }
@@ -589,6 +627,8 @@ function registerGroupCallHandlers(socket: Socket, userId: string) {
   socket.on('gcall:decline', (p: unknown) => {
     const callId = String((p as { callId?: unknown })?.callId);
     emit.user(userId, 'gcall:handled', { callId, by: socket.id });
+    const g = groupCalls.get(callId);
+    if (g?.ringing.has(userId)) pushGroupRingOver(g, [userId], 'ended');
   });
 
   socket.on('gcall:leave', (p: unknown) => {

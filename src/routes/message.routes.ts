@@ -51,6 +51,12 @@ conversationRoutes.post('/:id/members', validate({ params: v.idParam, body: z.ob
   res.json({ conversation: await messageService.addMembers(req.validated!.params.id, req.user!, req.body.userIds) });
 });
 
+// After a push: the phone fetches what its notification should say
+conversationRoutes.post('/:id/waiting', validate({ params: v.idParam }), async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  res.json(await messageService.waiting(req.validated!.params.id, req.user!.id));
+});
+
 conversationRoutes.get('/:id/messages', validate({ params: v.idParam, query: z.object({ before: z.string().max(200).optional() }) }), async (req, res) => {
   res.json(await messageService.messages(req.validated!.params.id, req.user!.id, req.validated!.query.before));
 });
