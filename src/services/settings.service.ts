@@ -28,6 +28,7 @@ export const settingsSchema = z.object({
     mediaUploadsEnabled: z.boolean(),
     messagingEnabled: z.boolean(),
     videoUploadsEnabled: z.boolean(),
+    voicePostsEnabled: z.boolean(), // record a voice note into a post, with your name or anonymously
     requireEmailVerification: z.boolean(),
     maintenanceMode: z.boolean(),
     maintenanceMessage: z.string().max(400),
@@ -108,6 +109,7 @@ export const DEFAULT_SETTINGS: Settings = {
     mediaUploadsEnabled: true,
     messagingEnabled: true,
     videoUploadsEnabled: true,
+    voicePostsEnabled: true,
     requireEmailVerification: true,
     maintenanceMode: false,
     maintenanceMessage: 'We are performing scheduled maintenance. Back shortly!',

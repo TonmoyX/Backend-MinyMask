@@ -45,7 +45,7 @@ export interface Signals {
 }
 
 const kindOf = (c: { media: { type: string }[] | null; is_share?: boolean }): Kind =>
-  c.media?.some((m) => m.type === 'video') ? 'video' : c.media?.length ? 'photo' : 'text';
+  c.media?.some((m) => m.type === 'video') ? 'video' : c.media?.some((m) => m.type === 'image') ? 'photo' : 'text';
 
 /**
  * How far a post sinks once the viewer has seen it: almost out of sight at first, recovering a little over the days,

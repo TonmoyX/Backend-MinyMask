@@ -438,7 +438,7 @@ adminRoutes.get('/ai/stats', requirePermission('settings.manage'), async (_req, 
   res.json({ provider, pictures: aiPicturesConfigured, today, last7Days: week.rows, saved: chats, limits });
 });
 
-adminRoutes.get('/media', requirePermission('media.view'), validate({ query: v.adminListQuery.extend({ kind: z.enum(['image', 'video']).optional() }) }), async (req, res) => {
+adminRoutes.get('/media', requirePermission('media.view'), validate({ query: v.adminListQuery.extend({ kind: z.enum(['image', 'video', 'audio']).optional() }) }), async (req, res) => {
   const { page, limit, kind } = req.validated!.query;
   res.json(await mediaService.list(page, limit, kind));
 });

@@ -18,7 +18,7 @@ const MIME: Record<string, { ext: string; kind: 'image' | 'video' | 'audio' }> =
   'video/mp4': { ext: 'mp4', kind: 'video' },
   'video/webm': { ext: 'webm', kind: 'video' },
   'video/quicktime': { ext: 'mov', kind: 'video' },
-  // Voice messages (MediaRecorder: Chrome/Firefox → webm/opus, Safari → mp4/aac)
+  // Voice messages and voice posts (MediaRecorder: Chrome/Firefox → webm/opus, Safari → mp4/aac)
   'audio/webm': { ext: 'weba', kind: 'audio' },
   'audio/ogg': { ext: 'ogg', kind: 'audio' },
   'audio/mp4': { ext: 'm4a', kind: 'audio' },
@@ -35,6 +35,10 @@ function compatible(sniffed: string | null, declared: string) {
 }
 
 const AUDIO_MAX_MB = 20;
+/** Voice posts: 5 minutes at most, like voice messages (the extra seconds allow for how devices round the length). */
+const VOICE_POST_MAX_MB = 10;
+const VOICE_POST_MAX_SECONDS = 305;
+const audioMaxMb = (purpose: string) => (purpose === 'post' ? VOICE_POST_MAX_MB : AUDIO_MAX_MB);
 
 export function sniff(buf: Buffer): string | null {
   const hex = buf.subarray(0, 12).toString('hex');
@@ -160,8 +164,14 @@ export const mediaService = {
     if (info.kind === 'video' && (!s.features.videoUploadsEnabled || !['post', 'message', 'story', 'ad'].includes(input.purpose))) {
       throw forbidden('VIDEO_DISABLED', 'Video uploads are not allowed here');
     }
-    if (info.kind === 'audio' && input.purpose !== 'message') throw forbidden('AUDIO_NOT_ALLOWED', 'Audio is only allowed in messages');
-    const maxMb = info.kind === 'image' ? s.limits.maxImageMb : info.kind === 'audio' ? AUDIO_MAX_MB : s.limits.maxVideoMb;
+    if (info.kind === 'audio') {
+      if (!['message', 'post'].includes(input.purpose)) throw forbidden('AUDIO_NOT_ALLOWED', 'Audio is only allowed in messages and posts');
+      if (input.purpose === 'post') {
+        if (!s.features.voicePostsEnabled) throw forbidden('VOICE_POSTS_DISABLED', 'Voice posts are turned off');
+        if ((input.meta?.dur ?? 0) > VOICE_POST_MAX_SECONDS) throw badRequest('TOO_LONG', 'Voice posts can be up to 5 minutes');
+      }
+    }
+    const maxMb = info.kind === 'image' ? s.limits.maxImageMb : info.kind === 'audio' ? audioMaxMb(input.purpose) : s.limits.maxVideoMb;
     const maxBytes = maxMb * 1024 * 1024;
     if (input.size > maxBytes) throw badRequest('TOO_LARGE', `Max ${maxMb} MB`);
 
@@ -240,7 +250,7 @@ export const mediaService = {
     const head = await headObject(m.object_key, m.storage);
     if (!head || head.size === 0) throw badRequest('UPLOAD_MISSING', 'Upload not found — try again');
     const s = getSettings();
-    const max = (m.kind === 'image' ? s.limits.maxImageMb : m.kind === 'audio' ? AUDIO_MAX_MB : s.limits.maxVideoMb) * 1024 * 1024;
+    const max = (m.kind === 'image' ? s.limits.maxImageMb : m.kind === 'audio' ? audioMaxMb(m.purpose) : s.limits.maxVideoMb) * 1024 * 1024;
     if (head.size > max) {
       await deleteMediaFiles(m.object_key, m.storage);
       await query('DELETE FROM media WHERE id = $1', [mediaId]);
@@ -388,6 +398,8 @@ export const mediaService = {
     const params: unknown[] = [limit, (page - 1) * limit];
     let where = "WHERE purpose <> 'ai'"; // pictures sent to the AI assistant are private to their owner's chats
     if (kind === 'image' || kind === 'video') { params.push(kind); where += ` AND kind = $${params.length}`; }
+    // "Voice" lists voice posts only, never people's private voice messages
+    if (kind === 'audio') where += " AND kind = 'audio' AND purpose = 'post'";
     const { rows } = await query(`SELECT *, count(*) OVER() AS total FROM media ${where} ORDER BY created_at DESC LIMIT $1 OFFSET $2`, params);
     const totalBytes = await one<{ b: number }>(`SELECT coalesce(sum(size_bytes),0)::bigint AS b FROM media WHERE status <> 'pending'`);
     // ownerId intentionally omitted when media belongs to an anonymous post (it's NULL anyway)

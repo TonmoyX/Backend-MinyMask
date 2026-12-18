@@ -57,6 +57,12 @@ async function notifyTagged(userIds: string[], actorId: string, postId: string) 
   for (const id of userIds) await notificationService.create({ userId: id, type: 'tag', actorId, postId });
 }
 
+/** Voice posts: one voice note per post, and new ones only while the admins have them on (posted ones stay). */
+function assertVoice(all: { type?: string }[], added: { kind: string }[]) {
+  if (all.filter((m) => m.type === 'audio').length > 1) throw badRequest('ONE_VOICE', 'A post can have one voice recording');
+  if (added.some((m) => m.kind === 'audio') && !getSettings().features.voicePostsEnabled) throw forbidden('VOICE_POSTS_DISABLED', 'Voice posts are turned off');
+}
+
 function assertPolicy(mode: Visibility, policy: SharePolicy) {
   // "friends only" would reveal the hidden author's friend list, so anonymous posts can't use it
   if (mode === 'anonymous' && policy === 'friends') throw badRequest('BAD_SHARE_POLICY', 'Anonymous posts can be shared by everyone or no one');
@@ -118,6 +124,7 @@ export const postService = {
 
     // 2. Media must be uploaded by this user and finished
     const media = await mediaService.claimable(mediaIds, user.id);
+    assertVoice(media.map((m) => ({ type: m.kind })), media as { kind: string }[]);
 
     const post = await tx(async (c) => {
       const { rows } = await c.query(
@@ -296,7 +303,7 @@ export const postService = {
     const textChanged = content !== row.content;
 
     // ── Media: work out the final list, what's new and what's dropped ──
-    type Item = { id?: string; url: string; type: 'image' | 'video'; mime?: string; [extra: string]: unknown };
+    type Item = { id?: string; url: string; type: 'image' | 'video' | 'audio'; mime?: string; [extra: string]: unknown };
     const current: Item[] = Array.isArray(row.media) ? row.media : [];
     let finalMedia = current;
     let added: string[] = [];
@@ -316,6 +323,7 @@ export const postService = {
           ...fresh.map((m) => [m.id as string, mediaJson(m) as Item] as const),
         ]);
         finalMedia = want.map((id) => byId.get(id)!);
+        assertVoice(finalMedia, fresh as { kind: string }[]);
         dropped = current.filter((m) => !m.id || !want.includes(m.id));
       }
     }

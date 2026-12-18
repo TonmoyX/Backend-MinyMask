@@ -15,7 +15,7 @@ export interface PublicAuthor {
 export interface PublicPost {
   id: string;
   content: string;
-  media: { id?: string; url: string; type: 'image' | 'video'; mime?: string; w?: number; h?: number; dur?: number; md?: string; sd?: string; poster?: string }[];
+  media: { id?: string; url: string; type: 'image' | 'video' | 'audio'; mime?: string; w?: number; h?: number; dur?: number; md?: string; sd?: string; poster?: string }[];
   visibility: 'identity' | 'anonymous';
   postType: 'regular' | 'avatar_update' | 'cover_update';
   author: PublicAuthor | null;
@@ -37,7 +37,7 @@ export interface PublicPost {
   tags: { id: string; username: string; displayName: string }[];
 }
 
-/** A photo/video as clients see it: the main file plus optimised copies (feed-size photo, 360p video, still frame). */
+/** A photo, video or voice note as clients see it: the main file plus optimised copies (feed-size photo, 360p video, still frame). */
 export function publicMediaItem(m: any) {
   return {
     id: m.id, url: m.url, type: m.type, mime: m.mime,
