@@ -202,7 +202,7 @@ export const userService = {
     user: AuthUser,
     input: {
       displayName?: string; bio?: string; avatarMediaId?: string | null; coverMediaId?: string | null;
-      showActivity?: boolean; readReceipts?: boolean; messagePrivacy?: 'everyone' | 'friends'; aiAutoReply?: boolean; profileLocked?: boolean; shareAvatarToFeed?: boolean; shareCoverToFeed?: boolean; followingVisibility?: 'public' | 'friends' | 'only_me'; birthdayDisplay?: 'hidden' | 'day_month' | 'full'; work?: string; education?: string; location?: string; hobbies?: string[]; friendsVisibility?: 'public' | 'friends' | 'only_me';
+      showActivity?: boolean; readReceipts?: boolean; messagePrivacy?: 'everyone' | 'friends'; aiAutoReply?: boolean; profileLocked?: boolean; shareAvatarToFeed?: boolean; shareCoverToFeed?: boolean; followingVisibility?: 'public' | 'friends' | 'only_me'; birthDate?: string | null; gender?: string | null; birthdayDisplay?: 'hidden' | 'day_month' | 'full'; work?: string; education?: string; location?: string; hobbies?: string[]; friendsVisibility?: 'public' | 'friends' | 'only_me';
     },
   ) {
     const sets: string[] = [];
@@ -235,6 +235,8 @@ export const userService = {
     if (input.messagePrivacy !== undefined) set('message_privacy', input.messagePrivacy);
     if (input.aiAutoReply !== undefined) set('ai_auto_reply', input.aiAutoReply);
     if (input.followingVisibility !== undefined) set('following_visibility', input.followingVisibility);
+    if (input.birthDate !== undefined) set('birth_date', input.birthDate);
+    if (input.gender !== undefined) set('gender', input.gender);
     if (input.birthdayDisplay !== undefined) set('birthday_display', input.birthdayDisplay);
     if (input.profileLocked !== undefined) set('profile_locked', input.profileLocked);
     if (input.friendsVisibility !== undefined) set('friends_visibility', input.friendsVisibility);

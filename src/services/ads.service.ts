@@ -379,7 +379,8 @@ export const adsService = {
       : `jsonb_array_length(COALESCE(s.targeting->'interests','[]')) = 0`;
     const ageOk = profile?.age != null
       ? `${add(profile.age)} BETWEEN COALESCE((s.targeting->>'ageMin')::int, 0) AND COALESCE((s.targeting->>'ageMax')::int, 200)`
-      : 'true';
+      // Age unknown (signed out, or no birthday on the profile): only ads for the ordinary 18–65 range or wider
+      : `COALESCE((s.targeting->>'ageMin')::int, 0) <= 18 AND COALESCE((s.targeting->>'ageMax')::int, 200) >= 65`;
     const { rows } = await query(
       `SELECT cr.*, s.bid_cpm_minor, b.id AS business_id, b.name AS business_name, b.slug AS business_slug, b.logo_url, b.badge
          FROM ad_creatives cr

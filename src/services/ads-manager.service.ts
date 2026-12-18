@@ -170,7 +170,7 @@ export const adsManager = {
       `SELECT count(*)::int AS n FROM users u
         WHERE NOT u.is_banned
           AND (cardinality($1::text[]) = 0 OR lower(COALESCE(u.location, '')) LIKE ANY($1::text[]))
-          AND (u.birth_date IS NULL OR date_part('year', age(u.birth_date)) BETWEEN $2 AND $3)
+          AND (CASE WHEN u.birth_date IS NULL THEN $2 <= 18 AND $3 >= 65 ELSE date_part('year', age(u.birth_date)) BETWEEN $2 AND $3 END)
           AND (cardinality($4::text[]) = 0 OR u.gender = ANY($4::text[]))
           AND (cardinality($5::text[]) = 0 OR EXISTS (SELECT 1 FROM unnest(u.hobbies) h WHERE lower(h) = ANY($5::text[])))`,
       [geo, t.ageMin, t.ageMax, t.genders ?? [], t.interests ?? []],

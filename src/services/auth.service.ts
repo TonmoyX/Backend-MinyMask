@@ -128,7 +128,7 @@ export async function getSelf(userId: string) {
 }
 
 export const authService = {
-  async signup(req: Request, res: Response, input: { username: string; email: string; password: string; displayName: string; birthDate: string; gender: string; website?: string }) {
+  async signup(req: Request, res: Response, input: { username: string; email: string; password: string; displayName: string; birthDate?: string; gender?: string; website?: string }) {
     if (input.website) throw badRequest('INVALID', 'Unable to create account'); // honeypot
     if (!getSettings().features.registrationEnabled) throw forbidden('REGISTRATION_CLOSED', 'Registration is currently closed');
     // Only real inboxes: no disposable domains, and the domain must accept mail (MX). With email verification on,
@@ -147,7 +147,7 @@ export const authService = {
     const user = await one<{ id: string; role: Role; email: string }>(
       `INSERT INTO users (username, email, password_hash, display_name, birth_date, gender)
        VALUES ($1, $2, $3, $4, $5, $6) RETURNING id, role, email`,
-      [input.username, input.email, hash, input.displayName, input.birthDate, input.gender],
+      [input.username, input.email, hash, input.displayName, input.birthDate ?? null, input.gender ?? null],
     );
 
     // Verification link — only when the admin requires verified emails (Settings → "Require verified email").

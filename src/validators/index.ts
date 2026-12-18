@@ -16,28 +16,32 @@ export const username = z
   .trim()
   .regex(/^[a-zA-Z0-9_]{3,32}$/, 'Username: 3–32 letters, numbers or underscores');
 
+const birthDate = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, 'Select your date of birth')
+  .refine((v) => {
+    const d = new Date(`${v}T00:00:00Z`);
+    return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === v;
+  }, 'That date does not exist')
+  .refine((v) => {
+    const d = new Date(`${v}T00:00:00Z`);
+    const now = new Date();
+    let age = now.getUTCFullYear() - d.getUTCFullYear();
+    const m = now.getUTCMonth() - d.getUTCMonth();
+    if (m < 0 || (m === 0 && now.getUTCDate() < d.getUTCDate())) age--;
+    return age >= 13 && age <= 120;
+  }, 'You must be at least 13 years old');
+const gender = z.enum(['female', 'male', 'custom', 'prefer_not_say'], { message: 'Select your gender' });
+
 // ── auth ──
 export const signupSchema = z.object({
   username,
   email: z.string().trim().toLowerCase().email('Invalid email').max(254),
   password,
   displayName: z.string().trim().min(1).max(64),
-  birthDate: z
-    .string()
-    .regex(/^\d{4}-\d{2}-\d{2}$/, 'Select your date of birth')
-    .refine((v) => {
-      const d = new Date(`${v}T00:00:00Z`);
-      return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === v;
-    }, 'That date does not exist')
-    .refine((v) => {
-      const d = new Date(`${v}T00:00:00Z`);
-      const now = new Date();
-      let age = now.getUTCFullYear() - d.getUTCFullYear();
-      const m = now.getUTCMonth() - d.getUTCMonth();
-      if (m < 0 || (m === 0 && now.getUTCDate() < d.getUTCDate())) age--;
-      return age >= 13 && age <= 120;
-    }, 'You must be at least 13 years old to sign up'),
-  gender: z.enum(['female', 'male', 'custom', 'prefer_not_say'], { message: 'Select your gender' }),
+  // Asked for on the profile now, not at sign-up; older app versions still send them here
+  birthDate: birthDate.optional(),
+  gender: gender.optional(),
   website: z.string().optional(), // honeypot — real users never fill this
 });
 
@@ -122,6 +126,8 @@ export const updateMeSchema = z.object({
   shareAvatarToFeed: z.boolean().optional(),
   shareCoverToFeed: z.boolean().optional(),
   followingVisibility: z.enum(['public', 'friends', 'only_me']).optional(),
+  birthDate: birthDate.nullable().optional(), // null removes it
+  gender: gender.nullable().optional(),
   birthdayDisplay: z.enum(['hidden', 'day_month', 'full']).optional(),
   work: z.string().trim().max(100).optional(),
   education: z.string().trim().max(100).optional(),
