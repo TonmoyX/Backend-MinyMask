@@ -88,6 +88,20 @@ export const settingsSchema = z.object({
     installTitle: z.string().trim().max(40),
     installText: z.string().trim().max(120),
   }),
+  /** iPhone app: the same for iOS. Apple only lets people install from the App Store or TestFlight, so the links go there. */
+  appIos: z.object({
+    latestBuild: z.number().int().min(0).max(1_000_000), // 0 = no update published
+    latestVersionName: z.string().max(20),
+    minBuild: z.number().int().min(0).max(1_000_000), // below this the app must update (0 = never forced)
+    updateUrl: httpsLink.nullable(), // "Update" in the app opens this
+    releaseNotes: z.string().max(1000),
+    installUrl: httpsLink.nullable(), // the website's card; null = same as updateUrl (no link at all = no card)
+    showOnLogin: z.boolean(),
+    showOnFeed: z.boolean(),
+    showOnMenu: z.boolean(),
+    installTitle: z.string().trim().max(40),
+    installText: z.string().trim().max(120),
+  }),
 });
 
 export type Settings = z.infer<typeof settingsSchema>;
@@ -157,6 +171,10 @@ export const DEFAULT_SETTINGS: Settings = {
     latestVersionCode: 0, latestVersionName: '', minVersionCode: 0, apkUrl: null, releaseNotes: '', installUrl: null,
     showOnLogin: true, showOnFeed: true, showOnMenu: true, installTitle: 'Get the Android app', installText: 'Be no one. Anonymous posts and group chats, private AI, messages and calls.',
   },
+  appIos: {
+    latestBuild: 0, latestVersionName: '', minBuild: 0, updateUrl: null, releaseNotes: '', installUrl: null,
+    showOnLogin: true, showOnFeed: true, showOnMenu: true, installTitle: 'Get the iPhone app', installText: 'Be no one. Anonymous posts and group chats, private AI, messages and calls.',
+  },
 };
 
 let cache: Settings = structuredClone(DEFAULT_SETTINGS);
@@ -200,6 +218,7 @@ export function publicSettings() {
       createImages: aiPicturesConfigured && s.ai.imageCreateEnabled && s.ai.imagesPerDay > 0,
     },
     app: s.app,
+    appIos: s.appIos,
   };
 }
 
